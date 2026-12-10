@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>로스트 내비</title>
+<meta name="claude:search" content="보카보카 250 같은 소형 커피 로스터용 로스팅 도우미 웹앱. 생두 정보를 입력하면 목표 프로파일을 만들고, 실시간 온도와 RoR 그래프를 보면서 1차 크랙 예측, 베이크드 경고, 배출 타이밍을 음성으로 알려준다. 어두운 계기판 스타일이며 가짜 로스터 시뮬레이터와 로스팅 기록이 들어 있다.">
+<meta name="theme-color" content="#14100d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 로스터 옆에서 흘끗 보는 계기판. 짧고 단호하게.
+   IDEA: 로스팅 머신의 계기판과 로스팅 로그 카드.
+   PICTURE: 실시간 온도·RoR 곡선 그래프 자체가 화면의 주인공.
+   COLOUR and TYPE: 볶은 원두색 바탕(밤 무드, 두 테마 공통), 크레마색 글자, 불꽃 주황 온도선, 하늘색 RoR, 경고 빨강. IBM Plex Sans KR.
+   LAYOUT: 위 계기 숫자, 가운데 그래프, 아래 큰 버튼. 하단 탭. */
+:root{color-scheme:dark;--bg:#14100d;--panel:#1f1813;--panel2:#2a211a;--line:#3a2e25;--ink:#f3e6d3;--mute:#b5a28c;--temp:#ff8a3d;--ror:#8fc3ff;--ok:#9fd8a0;--warn:#ffc857;--bad:#ff5a4e;--crema:#e9c79a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR",system-ui,"Noto Sans KR",sans-serif;overflow-x:clip;padding-bottom:76px;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);padding:0 14px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--crema);outline-offset:2px}
+button:disabled{opacity:.35;cursor:default}
+input,select,textarea{min-height:44px;border-radius:10px;border:1px solid var(--line);background:#120d0a;padding:8px 10px;font-size:16px;width:100%}
+.num{font-variant-numeric:tabular-nums}
+.wrap{max-width:1100px;margin:0 auto;padding:12px max(3vw,12px)}
+h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
+.small{font-size:13px;color:var(--mute)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;align-items:center;gap:8px;padding:10px max(3vw,12px);border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.brand{font-weight:700;font-size:18px;color:var(--crema);margin-right:auto;white-space:nowrap}
+.pill{font-size:13px;padding:4px 10px;border-radius:99px;background:var(--panel2);color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+.pill.on{color:#10150f;background:var(--ok)}.pill.sim{color:#1a1206;background:var(--warn)}.pill.off{color:#fff;background:#6b2a25}
+</style>
+<header class="top">
+  <div class="brand">로스트 내비</div>
+  <span id="srcPill" class="pill">연결 안 됨</span>
+</header>
+
+<style>
+.view{display:none}.view.show{display:block}
+.gauges{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.g{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 10px}
+.g b{display:block;font-size:12px;color:var(--mute);font-weight:400}
+.g span{font-size:clamp(22px,6vw,36px);font-weight:700;line-height:1.1;white-space:nowrap}
+.g small{display:block;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gT span{color:var(--temp)}#gR span{color:var(--ror)}
+.advice{margin:10px 0;padding:12px 14px;border-radius:14px;background:var(--panel2);border-left:6px solid var(--crema);font-size:18px;font-weight:600;line-height:1.35}
+.advice small{display:block;font-weight:400;font-size:14px;color:var(--mute);margin-top:2px}
+.advice.warn{border-color:var(--warn)}.advice.bad{border-color:var(--bad);background:#3a1714}.advice.go{border-color:var(--ok);background:#183020}
+.fig{position:relative;height:min(46vh,420px);min-height:240px;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.phase{display:flex;height:22px;border-radius:8px;overflow:hidden;margin-top:6px;font-size:12px;background:var(--panel)}
+.phase div{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;color:#1b130d;font-weight:600}
+.ctl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
+.ctl button{min-height:58px;font-size:17px;font-weight:700}
+#bCharge{background:#4a3524}#bFc{background:#5a3a1c}#bDrop{background:#24452c}
+#bCool.on{background:#2a4d6e;border-color:var(--ror)}
+.heat{display:flex;align-items:center;gap:8px;margin-top:8px}
+.heat button{width:58px;font-size:24px;font-weight:700}
+.heat .hv{flex:1;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px}
+.heat .hv span{font-size:28px;font-weight:700;color:var(--temp)}
+.src{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.src button{flex:1 1 140px}
+.src select{flex:0 0 96px;width:auto}
+.alog{margin-top:10px;font-size:14px;max-height:170px;overflow:auto}
+.alog div{padding:4px 0;border-bottom:1px solid var(--line)}
+@media(max-width:600px){.gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.ctl button{font-size:15px}}
+</style>
+<main id="v-roast" class="view show wrap">
+  <div class="gauges">
+    <div class="g" id="gTime"><b>시간</b><span class="num" id="oTime">--:--</span><small id="oStage">대기</small></div>
+    <div class="g" id="gT"><b>온도 ℃</b><span class="num" id="oT">--</span><small id="oTsub">&nbsp;</small></div>
+    <div class="g" id="gR"><b>RoR ℃/분</b><span class="num" id="oR">--</span><small id="oRsub">&nbsp;</small></div>
+    <div class="g" id="gD"><b>DTR · 발현</b><span class="num" id="oD">--</span><small id="oDsub">&nbsp;</small></div>
+  </div>
+  <div id="advice" class="advice">생두 탭에서 정보를 확인하고, 연결하거나 가짜 로스터를 켜세요.<small>로스팅 중에는 화면이 꺼지지 않게 유지해 드려요.</small></div>
+  <div class="fig"><canvas id="cv"></canvas></div>
+  <div class="phase" id="phase"></div>
+  <div class="ctl">
+    <button id="bCharge">투입</button>
+    <button id="bFc" disabled>1차 크랙</button>
+    <button id="bCool">쿨러</button>
+    <button id="bDrop" disabled>배출</button>
+  </div>
+  <div class="heat">
+    <button id="hMinus" aria-label="화력 내리기">−</button>
+    <div class="hv">화력 <span class="num" id="hVal">12</span> / 12</div>
+    <button id="hPlus" aria-label="화력 올리기">+</button>
+  </div>
+  <div class="src">
+    <button id="bBle">보카보카 연결</button>
+    <button id="bSim">가짜 로스터</button>
+    <select id="simSpeed" aria-label="시뮬레이션 속도"><option value="1">1배속</option><option value="5">5배속</option><option value="10" selected>10배속</option><option value="20">20배속</option></select>
+    <button id="bReset">새 로스팅</button>
+  </div>
+  <div id="bleNote" class="small" style="margin-top:8px"></div>
+  <h3>알림 기록</h3>
+  <div class="alog card" id="alog"><div class="small">아직 알림이 없어요.</div></div>
+</main>
+
+<style>
+.form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.form label{font-size:13px;color:var(--mute);display:grid;gap:4px}
+.form .full{grid-column:1/-1}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kv div{background:var(--panel2);border-radius:12px;padding:8px 10px}
+.kv b{display:block;font-size:12px;color:var(--mute);font-weight:400}
+.kv span{font-size:22px;font-weight:700;color:var(--crema)}
+ul.tips{padding-left:18px;margin:6px 0}ul.tips li{margin:4px 0}
+.w{color:var(--warn)}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main id="v-bean" class="view wrap">
+  <h2>생두와 목표 프로파일</h2>
+  <div class="cols">
+    <form class="card form" id="beanForm" onsubmit="return false">
+      <label class="full">생두 이름<input id="b-name"></label>
+      <label>가공방식<select id="b-process"><option value="washed">워시드</option><option value="natural">내추럴</option><option value="honey">허니</option><option value="anaerobic">무산소·인퓨즈드</option><option value="other">기타</option></select></label>
+      <label>목표 배전도 (필터)<select id="b-level"><option value="l">약배전</option><option value="lm">중약배전</option><option value="m">중배전</option></select></label>
+      <label>재배고도 최저 (m)<input id="b-altMin" type="number" inputmode="numeric"></label>
+      <label>재배고도 최고 (m)<input id="b-altMax" type="number" inputmode="numeric"></label>
+      <label>수분 (%)<input id="b-moisture" type="number" step="0.1" inputmode="decimal"></label>
+      <label>밀도 (g/L)<input id="b-density" type="number" inputmode="numeric"></label>
+      <label>스크린 (선택)<input id="b-screen" type="number" inputmode="numeric"></label>
+      <label>투입량 (g)<input id="b-batch" type="number" inputmode="numeric"></label>
+      <label>장소<select id="b-place"><option value="in">실내</option><option value="out">야외</option></select></label>
+      <label>주변 기온 (℃)<input id="b-amb" type="number" inputmode="numeric"></label>
+      <label class="full">커핑노트<input id="b-notes"></label>
+      <p class="small full" style="margin:0">처음 값은 보내주신 GSC 과테말라 SHB 안티구아 정보예요. 새 생두를 볶을 땐 이 칸만 바꾸면 목표가 다시 계산돼요.</p>
+    </form>
+    <div class="card" id="profCard"></div>
+  </div>
+</main>
+
+<style>
+.rlist{display:grid;gap:10px}
+.rc{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;text-align:left;padding:12px;height:auto;width:100%}
+.rc .t{font-weight:700}.rc .m{font-size:13px;color:var(--mute)}
+.rc .s{grid-row:1/3;grid-column:2;align-self:center;font-size:13px;color:var(--crema);text-align:right}
+.diag div{padding:6px 0;border-bottom:1px solid var(--line)}
+.diag .ok::before{content:"● ";color:var(--ok)}.diag .warn::before{content:"● ";color:var(--warn)}.diag .bad::before{content:"● ";color:var(--bad)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.btns button{flex:1 1 150px}
+.danger{border-color:#7a2d27;color:#ffb3ac}
+</style>
+<main id="v-rec" class="view wrap">
+  <h2>로스팅 기록</h2>
+  <div id="recDetail"></div>
+  <div class="rlist" id="recList"></div>
+  <h3>기록 가져오기</h3>
+  <div class="card">
+    <textarea id="impText" rows="3" placeholder="복사해 둔 기록(JSON)을 붙여넣으세요"></textarea>
+    <div class="btns"><button id="bImp">가져오기</button><button id="bExpAll">전체 기록 복사</button></div>
+    <div class="small" id="impMsg"></div>
+  </div>
+</main>
+
+<style>
+pre.log{background:#0e0a08;border:1px solid var(--line);border-radius:12px;padding:10px;font-size:12px;line-height:1.45;max-height:50vh;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:10px 0}
+</style>
+<main id="v-dev" class="view wrap">
+  <h2>기기 분석</h2>
+  <p>보카보카 옆에서 <b>보카보카 분석</b>을 누르고 기기를 고르세요. 채널과 데이터가 아래에 자동으로 기록돼요. 예열을 켜서 온도가 바뀌는 동안 30초 정도 두었다가 <b>기록 복사</b>를 눌러 대화에 붙여넣어 주세요.</p>
+  <div class="btns">
+    <button id="dScan">보카보카 분석</button>
+    <button id="dAll">모든 기기 보기</button>
+    <button id="dCopy">기록 복사</button>
+    <button id="dClear">지우기</button>
+  </div>
+  <pre class="log" id="dlog">아직 기록이 없어요.</pre>
+  <h3>명령 보내기 (고급)</h3>
+  <p class="small">기기가 시작 신호를 받아야 온도를 보내는 경우에만 써요. 무엇을 보낼지는 기록을 보고 알려드릴게요.</p>
+  <div class="form">
+    <label>쓰기 채널<select id="wChar"><option value="">연결 후 표시돼요</option></select></label>
+    <label>보낼 값 (16진수)<input id="wHex" placeholder="예: A5 01"></label>
+  </div>
+  <div class="btns"><button id="wSend">보내기</button></div>
+</main>
+
+<main id="v-set" class="view wrap">
+  <h2>설정</h2>
+  <div class="card form">
+    <label>내 기계 1차 크랙 온도 (℃)<input id="s-fcT" type="number" step="0.5" inputmode="decimal"></label>
+    <label>옐로우 온도 (℃)<input id="s-yellowT" type="number" inputmode="numeric"></label>
+    <label>1차 예고 알림 (초 전)<input id="s-lead" type="number" inputmode="numeric"></label>
+    <label>온도 해석 방식<select id="s-parse"><option value="auto">자동</option><option value="ascii">문자</option><option value="u16le10">2바이트 LE ÷10</option><option value="u16be10">2바이트 BE ÷10</option><option value="u16le">2바이트 LE</option><option value="u16be">2바이트 BE</option><option value="i16le10">부호 2바이트 LE ÷10</option><option value="f32le">실수 4바이트 LE</option><option value="u8">1바이트</option></select></label>
+    <label>해석 위치 (바이트)<input id="s-off" type="number" inputmode="numeric"></label>
+    <label>온도 채널 UUID (비우면 자동)<input id="s-chr" placeholder="예: 0000ffe1-0000-1000-8000-00805f9b34fb"></label>
+    <label class="full">추가 서비스 UUID (쉼표로 구분)<input id="s-extraSvc" placeholder="분석 결과로 알려드리는 값을 넣어요"></label>
+    <label><span>음성 알림</span><select id="s-voice"><option value="1">켜기</option><option value="0">끄기</option></select></label>
+    <label><span>진동·삑 소리</span><select id="s-vib"><option value="1">켜기</option><option value="0">끄기</option></select></label>
+  </div>
+  <div class="btns"><button id="bTestVoice">음성 알림 시험</button></div>
+  <p class="small">1차 크랙 온도는 기록 화면의 <b>이 기록으로 보정</b> 버튼으로도 맞출 수 있어요. 첫 로스팅 그래프 기준 기본값은 200℃예요.</p>
+</main>
+
+<style>
+.tabs{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#0f0b09;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:9}
+.tabs button{border:0;border-radius:0;background:none;min-height:62px;font-size:14px;color:var(--mute)}
+.tabs button.on{color:var(--crema);font-weight:700;box-shadow:inset 0 3px 0 var(--crema)}
+.modal{position:fixed;inset:0;background:#000a;display:none;align-items:center;justify-content:center;z-index:20;padding:16px}
+.modal.show{display:flex}
+.modal .card{max-width:420px;width:100%}
+</style>
+<nav class="tabs">
+  <button data-v="roast" class="on">로스팅</button>
+  <button data-v="bean">생두</button>
+  <button data-v="rec">기록</button>
+  <button data-v="dev">기기</button>
+  <button data-v="set">설정</button>
+</nav>
+<div class="modal" id="modal"><div class="card"><p id="mText"></p><div class="btns"><button id="mNo">취소</button><button id="mYes" class="danger">확인</button></div></div></div>
+
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const K={bean:'roastnav.v1.bean',set:'roastnav.v1.settings',rec:'roastnav.v1.roasts'};
+const mmss=s=>s==null||isNaN(s)?'--:--':(s<0?'-':'')+Math.floor(Math.abs(s)/60)+':'+String(Math.floor(Math.abs(s)%60)).padStart(2,'0');
+const f1=v=>v==null||isNaN(v)?'--':(+v).toFixed(1);
+const nowLocal=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`};
+
+const DEF_BEAN={name:'과테말라 SHB 안티구아',process:'washed',level:'lm',altMin:1400,altMax:1600,moisture:11.5,density:737,screen:'',batch:175,place:'in',amb:18,notes:'만다린, 구운 아몬드, 비스킷, 피칸, 호두, 맥아, 초콜릿'};
+const DEF_SET={fcT:200,yellowT:160,lead:60,parse:'auto',off:0,chr:'',extraSvc:'',voice:'1',vib:'1',refId:null};
+let bean={...DEF_BEAN,...LS.get(K.bean,{})};
+let S={...DEF_SET,...LS.get(K.set,{})};
+
+/* ---------- 목표 프로파일 규칙 ---------- */
+const LV={l:{dtr:15,dev:[60,80],dd:5,name:'약배전'},lm:{dtr:17,dev:[75,95],dd:7,name:'중약배전'},m:{dtr:19,dev:[90,110],dd:9,name:'중배전'}};
+function profile(b){
+  const lv=LV[b.level]||LV.lm,d=+b.density||0,a1=+b.altMin||0,a2=+b.altMax||a1,alt=(a1+a2)/2,mo=+b.moisture||0,batch=+b.batch||175;
+  let dtr=lv.dtr,charge=185;const notes=[],warn=[],plan=[];
+  const dcls=d?(d<680?'저밀도':d<720?'중밀도':d<760?'중고밀도':'고밀도'):(alt>=1800?'고밀도 (고도로 추정)':alt>=1200?'중밀도 (고도로 추정)':alt?'저밀도 (고도로 추정)':'정보 없음');
+  if(d>=735||alt>=1800){charge+=5;notes.push('단단한 편이라 초반 열을 충분히 줘야 해요. 투입 온도를 높게 잡았어요.')}
+  if((d&&d<690)||(alt&&alt<1200)){charge-=8;notes.push('무른 편이라 열이 빨리 들어가요. 크랙이 일찍 올 수 있어요.')}
+  if(b.process==='natural'||b.process==='honey'){dtr-=1;notes.push('내추럴·허니는 겉이 쉽게 타요. 1차 1분 전에 화력을 10으로 내려요.')}
+  if(b.process==='anaerobic'){dtr-=2;charge-=5;notes.push('무산소·인퓨즈드는 전체를 약하게, 발현은 짧게, 배출 온도는 낮게 가요.')}
+  if(b.process==='washed')notes.push('워시드는 다루기 무난해요. 산미를 살리려면 발현을 너무 끌지 마세요.');
+  if(mo>=12)notes.push('수분이 높아 건조 구간이 길어질 수 있어요.');else if(mo&&mo<10){charge-=5;notes.push('수분이 낮아 열이 빨리 들어가요. 투입 온도를 조금 낮췄어요.')}
+  if(+b.screen>=17)notes.push('큰 콩이라 발현 시간을 범위 위쪽으로 잡으세요.');
+  if(/초콜릿|견과|아몬드|호두|피칸|맥아|캐러멜|헤이즐넛/.test(b.notes||''))notes.push('견과·초콜릿 노트는 발현이 부족하면 땅콩·풀 맛이 나요. 배출을 서두르지 마세요.');
+  if(/베리|꽃|자스민|레몬|만다린|오렌지|복숭아/.test(b.notes||''))notes.push('과일·꽃 노트는 배출 온도가 높아지면 사라져요. 배출 목표를 넘기지 마세요.');
+  charge+=Math.round((batch-175)*0.1);
+  const cold=b.place==='out'||(b.amb!==''&&+b.amb<10);
+  if(cold){charge+=5;warn.push('야외·추운 곳은 열 손실이 커요. 바람막이를 하거나 실내에서 볶으세요.')}
+  if(batch>175)warn.push(`투입량 ${batch}g은 500W 기계엔 많아요. 175g 이하를 권해요.`);
+  warn.push('쿨러는 배출 직전에만 켜세요. 1차 전에 켜면 온도가 멈춰요.');
+  warn.push('선풍기 바람이 기계에 닿지 않게 하세요.');
+  charge=Math.min(205,Math.max(170,charge));
+  plan.push('투입부터 1차까지 화력 12 유지 (보카보카 250은 최대 화력에서도 RoR이 저절로 내려가요)');
+  if(b.process==='natural'||b.process==='honey')plan.push('1차 1분 전: 화력 10');
+  plan.push('1차 이후: 12 유지, RoR이 다시 오를 때만 한 단계씩 내리기');
+  plan.push('배출 알림이 오면 쿨러를 켜고 바로 배출');
+  return {dtr,dev:lv.dev,drop:Math.round((+S.fcT+lv.dd)*10)/10,charge,fcWin:[510,570],dcls,notes,warn,plan,levelName:lv.name,natural:b.process==='natural'||b.process==='honey'};
+}
+let P=profile(bean);
+
+/* ---------- 기록 ---------- */
+function rorSeries(sm){let e=null;return sm.map((s,i)=>{let sx=0,sy=0,sxx=0,sxy=0,c=0;for(let j=i;j>=0;j--){const q=sm[j];if(s.t-q.t>30)break;sx+=q.t;sy+=q.T;sxx+=q.t*q.t;sxy+=q.t*q.T;c++}const d=c*sxx-sx*sx;const v=c>=3&&d?(c*sxy-sx*sy)/d*60:null;if(v!=null)e=e==null?v:e+0.3*(v-e);return {...s,r:v==null?null:e}})}
+function seedRecord(){
+  const kp=[[0,143],[30,128],[60,120],[100,117],[150,119],[180,122],[240,131],[300,141],[360,152],[420,163],[480,175],[540,187],[600,198],[620,203],[690,203],[720,201],[780,196]];
+  const sm=[];for(let t=0;t<=780;t+=2){let i=kp.findIndex(k=>k[0]>=t);if(i<=0)i=1;const[a,b]=[kp[i-1],kp[i]];sm.push({t,T:a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])})}
+  const ev=[{t:0,type:'charge',T:143},{t:100,type:'tp',T:117},{t:425,type:'dry',T:163},{t:610,type:'cool',v:1,T:200},{t:640,type:'fc',T:203},{t:700,type:'heat',v:10,T:203},{t:760,type:'heat',v:8,T:198},{t:780,type:'drop',T:196}];
+  const rec={id:'seed1',date:'첫 로스팅 (야외)',approx:true,bean:{...DEF_BEAN,batch:175,place:'out',amb:5},prof:{dtr:17,dev:[75,95],drop:207,fcWin:[510,570]},samples:rorSeries(sm).map(s=>[s.t,+s.T.toFixed(1),s.r==null?null:+s.r.toFixed(2)]),events:ev,notes:{taste:'베이크드. 밋밋하고 빵 같은 맛',color:'색 얼룩, 은피 많음',rating:'1'}};
+  rec.sum=summarize(rec.events);return rec;
+}
+function summarize(ev){const g=t=>ev.find(e=>e.type===t);const o={charge:g('charge'),tp:g('tp'),dry:g('dry'),fc:g('fc'),drop:g('drop')};if(o.fc&&o.drop){o.dev=o.drop.t-o.fc.t;o.dtr=o.dev/o.drop.t*100}o.total=o.drop?o.drop.t:null;return o}
+function diagnose(sm,ev,sum,prof){
+  const out=[],fc=sum.fc,drop=sum.drop,endT=drop?drop.t:(sm.length?sm[sm.length-1][0]:0);
+  if(fc){if(fc.t>600)out.push(['warn',`1차가 늦었어요 (${mmss(fc.t)}). 목표는 8:30~9:30이에요. 투입 온도를 높이거나 실내에서 볶으세요.`]);else if(fc.t<480)out.push(['warn',`1차가 빨랐어요 (${mmss(fc.t)}). 투입 온도를 5℃쯤 낮춰 보세요.`]);else out.push(['ok',`1차 시점이 좋아요 (${mmss(fc.t)}, ${f1(fc.T)}℃).`])}
+  else out.push(['warn','1차 크랙이 기록되지 않았어요.']);
+  let run=0,best=0,bs=0,st=0;for(const s of sm){if(s[0]<240||s[0]>endT)continue;if(s[2]!=null&&s[2]<2){if(!run)st=s[0];run=s[0]-st+2;if(run>best){best=run;bs=st}}else run=0}
+  if(best>=30)out.push(['bad',`온도가 ${Math.round(best)}초 동안 멈췄어요 (${mmss(bs)}부터). 베이크드의 주 원인이에요.`]);
+  const cool=ev.find(e=>e.type==='cool'&&e.v&&(!fc||e.t<fc.t));if(cool)out.push(['bad',`1차 전에 쿨러를 켰어요 (${mmss(cool.t)}). 열을 크게 빼앗아요.`]);
+  if(fc&&drop){const dev=drop.t-fc.t,dtr=dev/drop.t*100,[a,b]=prof.dev||[75,95];
+    if(dev<a)out.push(['warn',`발현 ${mmss(dev)}로 짧아요 (목표 ${mmss(a)}~${mmss(b)}). 풋맛이 날 수 있어요.`]);else if(dev>b)out.push(['warn',`발현 ${mmss(dev)}로 길어요 (목표 ${mmss(a)}~${mmss(b)}).`]);else out.push(['ok',`발현 ${mmss(dev)}, DTR ${dtr.toFixed(1)}%로 목표 안이에요.`])}
+  if(fc){const near=sm.filter(s=>Math.abs(s[0]-fc.t)<=4&&s[2]!=null);if(near.length){const r=near[0][2];if(r<4)out.push(['warn',`RoR ${r.toFixed(1)}로 힘이 빠진 채 1차에 들어갔어요.`]);else if(r>12)out.push(['warn',`RoR ${r.toFixed(1)}로 높은 채 1차에 들어갔어요. 겉만 익을 수 있어요.`]);else out.push(['ok',`1차 진입 RoR ${r.toFixed(1)}로 적당해요.`])}}
+  return out;
+}
+let recs=LS.get(K.rec,null);if(!Array.isArray(recs)){recs=[seedRecord()];LS.set(K.rec,recs)}
+const saveRecs=()=>LS.set(K.rec,recs);
+
+/* ---------- 알림 ---------- */
+let actx=null;
+function beep(lvl){if(S.vib!=='1')return;try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=lvl==='bad'?440:lvl==='go'?880:660;g.gain.value=0.15;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+(lvl==='go'?0.5:0.2))}catch(e){}}
+function speak(text,lvl){
+  if(S.voice==='1'&&'speechSynthesis' in window){try{if(lvl==='go'||lvl==='bad')speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';u.rate=1.05;speechSynthesis.speak(u)}catch(e){}}
+  if(S.vib==='1'&&navigator.vibrate){try{navigator.vibrate(lvl==='go'?[300,100,300,100,300]:lvl==='bad'?[200,80,200]:150)}catch(e){}}
+  beep(lvl);
+}
+const alerts=[];
+function say(text,lvl='info'){
+  const t=R.charged?mmss(clock()-R.chargeAt):'예열';
+  alerts.unshift({t,text,lvl});if(alerts.length>40)alerts.pop();
+  $('#alog').innerHTML=alerts.map(a=>`<div><span class="num small">${esc(a.t)}</span> <span class="${a.lvl==='bad'?'w':''}">${esc(a.text)}</span></div>`).join('');
+  R.flash={text,lvl,until:clock()+(R.src==='sim'?8*(+$('#simSpeed').value):8)};
+  speak(text,lvl);
+}
+
+/* ---------- 로스팅 상태 ---------- */
+let R;
+function newRoast(){R={src:R?R.src:null,charged:false,chargeAt:0,samples:[],events:[],heat:R?R.heat:12,cooler:false,ema:null,rorE:null,pre:[],A:{},tp:null,minT:null,dry:null,fc:null,drop:null,lowSince:null,fcCross:null,pred:null,flash:null,cd:{},lastT:null}}
+newRoast();
+let sim=null;
+const clock=()=>R.src==='sim'&&sim?sim.t:performance.now()/1000;
+const cooldown=(k,sec)=>{const n=clock();if(R.cd[k]&&n-R.cd[k]<sec)return false;R.cd[k]=n;return true};
+function ev(type,extra={}){const e={t:R.charged?+(clock()-R.chargeAt).toFixed(1):0,type,T:R.lastT==null?null:+R.lastT.toFixed(1),...extra};R.events.push(e);return e}
+function lastRor(){const s=R.samples[R.samples.length-1];return s?s.r:null}
+function rorAt(t){for(let i=R.samples.length-1;i>=0;i--)if(R.samples[i].t<=t)return R.samples[i].r;return null}
+function rorSlope(win){const n=R.samples.length;if(!n)return 0;const tEnd=R.samples[n-1].t;let sx=0,sy=0,sxx=0,sxy=0,c=0;for(let i=n-1;i>=0;i--){const s=R.samples[i];if(tEnd-s.t>win)break;if(s.r==null)continue;sx+=s.t;sy+=s.r;sxx+=s.t*s.t;sxy+=s.t*s.r;c++}const d=c*sxx-sx*sx;return c>=5&&d?(c*sxy-sx*sy)/d:0}
+function calcRor(){const n=R.samples.length;if(n<3)return null;const tEnd=R.samples[n-1].t;let sx=0,sy=0,sxx=0,sxy=0,c=0;for(let i=n-1;i>=0;i--){const s=R.samples[i];if(tEnd-s.t>30)break;sx+=s.t;sy+=s.T;sxx+=s.t*s.t;sxy+=s.t*s.T;c++}const d=c*sxx-sx*sx;return c>=3&&d?(c*sxy-sx*sy)/d*60:null}
+
+function onTemp(raw){
+  if(!(raw>-20&&raw<400))return;
+  const now=clock();
+  R.ema=R.ema==null?raw:R.ema+0.4*(raw-R.ema);R.lastT=R.ema;
+  if(!R.charged){
+    R.pre.push([now,R.ema]);while(R.pre.length&&now-R.pre[0][0]>12)R.pre.shift();
+    if(R.ema>=P.charge-2&&!R.A.ready){R.A.ready=1;say(`투입 온도 ${P.charge}도 도달. 생두를 넣고 투입 버튼을 누르세요`,'go')}
+    if(R.src==='ble'&&R.A.ready){const old=R.pre.find(p=>now-p[0]<=8);if(old&&old[1]-R.ema>=8&&old[1]>120)doCharge(true)}
+    schedule();return;
+  }
+  const t=+(now-R.chargeAt).toFixed(1),last=R.samples[R.samples.length-1];
+  if(last&&t-last.t<0.5){last.T=R.ema;schedule();return}
+  R.samples.push({t,T:R.ema,r:null});
+  const v=calcRor();if(v!=null)R.rorE=R.rorE==null?v:R.rorE+0.3*(v-R.rorE);
+  R.samples[R.samples.length-1].r=v==null?null:R.rorE;
+  analyze(t);schedule();
+}
+
+function predictFC(t){const r=lastRor();if(r==null||r<=0.5||R.lastT>=S.fcT)return null;const sl=Math.min(0,Math.max(-0.12,rorSlope(90)));let T=R.lastT,rr=r,s=0;while(T<S.fcT&&s<1200){rr=Math.max(rr+sl,0.8);T+=rr/60;s++}return s>=1200?null:{eta:s,at:t+s,ror:rr}}
+function dropTarget(){if(!R.fc)return null;const f=R.fc.t;let d=f*P.dtr/(100-P.dtr);d=Math.min(P.dev[1],Math.max(P.dev[0],d));return f+d}
+function phaseName(){return !R.charged?'예열':!R.tp?'투입 직후':!R.dry?'건조':!R.fc?'갈변':!R.drop?'발현':'완료'}
+function heatAdvice(){
+  const r=lastRor(),ph=phaseName();
+  if(!R.charged)return {txt:`예열 중. 목표 투입 온도 ${P.charge}℃`,lvl:'info'};
+  if(R.drop)return {txt:'배출 완료. 기록 탭에서 결과를 확인하세요',lvl:'go'};
+  if(R.cooler&&!R.fc)return {txt:'쿨러를 끄세요! 열을 빼앗고 있어요',lvl:'bad'};
+  if(R.lowSince!=null&&clock()-R.chargeAt-R.lowSince>=10)return R.fc?{txt:'온도 정체. 배출을 앞당기세요',lvl:'bad'}:{txt:'온도 정체! 화력 12, 쿨러·바람 확인',lvl:'bad'};
+  if(ph==='투입 직후'||ph==='건조')return r!=null&&r>22?{txt:'RoR이 너무 높아요. 화력 한 단계 내리기',lvl:'warn'}:{txt:'화력 12 유지',lvl:'info'};
+  if(ph==='갈변'){const p=R.pred;
+    if(p&&p.ror<5)return {txt:'크랙 때 힘이 부족해요. 화력 12 유지, 바람 차단',lvl:'warn'};
+    if(P.natural&&p&&p.eta<=75&&R.heat>10)return {txt:'화력 10으로 내리기 (내추럴·허니)',lvl:'warn'};
+    if(r!=null&&r>14&&p&&p.eta>90)return {txt:'RoR이 높아요. 화력 한 단계 내리기',lvl:'warn'};
+    return {txt:'화력 유지. 1차를 기다려요',lvl:'info'}}
+  if(r!=null&&r>9)return {txt:'RoR 과열. 화력 두 단계 내리기',lvl:'warn'};
+  return {txt:'화력 유지. 배출을 기다려요',lvl:'info'};
+}
+
+function analyze(t){
+  const T=R.lastT,r=lastRor(),A=R.A;
+  if(!R.tp){if(!R.minT||T<R.minT.T)R.minT={t,T};if(t>25&&T>R.minT.T+1.5){R.tp={t:R.minT.t,T:R.minT.T};R.events.push({t:R.tp.t,type:'tp',T:+R.tp.T.toFixed(1)});say(`TP ${Math.round(R.tp.T)}도, ${mmss(R.tp.t)}`)}}
+  if(R.tp&&!R.dry&&T>=S.yellowT){R.dry={t,T};ev('dry');say('옐로우 진입. 갈변 단계 시작')}
+  if(!R.fc&&!R.drop){
+    R.pred=R.tp?predictFC(t):null;if(R.pred&&R.pred.eta>360)R.pred=null;
+    if(R.pred&&R.pred.eta<=S.lead&&!A.fcSoon){A.fcSoon=1;const h=heatAdvice();say(`1차 크랙 약 ${Math.round(R.pred.eta/10)*10}초 전. ${R.cooler?'쿨러를 끄고, ':''}${h.txt}`,'warn')}
+    if(T>=S.fcT&&R.fcCross==null)R.fcCross=t;
+    if(R.fcCross!=null&&!A.fcAsk&&t-R.fcCross>=5){A.fcAsk=1;say('1차 크랙 온도를 넘었어요. 팝 소리가 들리면 1차 버튼을 누르세요')}
+    if(R.fcCross!=null&&t-R.fcCross>=45){markFc(true)}
+  }
+  if(!R.drop&&t>240&&r!=null){
+    if(r<2){if(R.lowSince==null)R.lowSince=t;if(t-R.lowSince>=20&&cooldown('stall',60))say(R.fc?'발현 중에 온도가 멈췄어요. 베이크드 위험. 배출을 앞당기세요':'온도 정체! 베이크드 위험. 쿨러와 바람을 확인하고 화력을 최대로','bad')}else R.lowSince=null;
+    const r30=rorAt(t-30);
+    if(!R.fc&&r30!=null&&r30-r>=4&&cooldown('crash',60))say('RoR 급락! 쿨러나 바람을 확인하세요','bad');
+    if(R.fc&&t-R.fc.t>20&&r30!=null&&r-r30>=2&&cooldown('flick',45))say('RoR 반등. 화력을 한 단계 내리세요','warn');
+  }
+  if(T>=222&&cooldown('cut',90))say('230도 자동 차단 온도에 가까워요','warn');
+  if(R.fc&&!R.drop){const dt=dropTarget();
+    if(!A.d15&&t>=dt-15){A.d15=1;say('15초 후 배출. 쿨러를 준비하세요','warn')}
+    if(!A.d0&&t>=dt){A.d0=1;say('지금 배출하세요! 쿨러 켜고 배출','go')}
+    if(!A.dT&&T>=P.drop&&t<dt-15){A.dT=1;say(`배출 목표 온도 ${P.drop}도 도달. 배출을 준비하세요`,'warn')}
+    if(!A.late&&t>=dt+20){A.late=1;say('배출이 늦어지고 있어요','bad')}
+  }
+}
+
+function doCharge(auto){
+  if(R.charged)return;
+  const T=R.lastT;R.charged=true;R.chargeAt=clock();R.A={};R.cd={};R.ema=T;
+  R.events.push({t:0,type:'charge',T:T==null?null:+T.toFixed(1)});
+  if(sim)sim.charge();
+  say(auto?'투입을 자동으로 감지했어요. 기록을 시작합니다':'투입. 기록을 시작합니다');
+  wake();updButtons();schedule();
+}
+function markFc(auto){if(!R.charged||R.fc||R.drop)return;const t=auto&&R.fcCross!=null?R.fcCross:+(clock()-R.chargeAt).toFixed(1);const T=auto?S.fcT:R.lastT;R.fc={t,T,auto:!!auto};R.events.push({t,type:'fc',T:+(+T).toFixed(1),auto:!!auto});say(auto?'1차 크랙을 온도 기준으로 자동 기록했어요':`1차 크랙 ${mmss(t)}. 배출은 ${mmss(dropTarget())} 예정`);if(!auto&&Math.abs(T-S.fcT)>4)say(`이번 1차 온도는 ${Math.round(T)}도예요. 기록 탭에서 보정할 수 있어요`);updButtons();schedule()}
+function doDrop(){
+  if(!R.charged||R.drop)return;
+  R.drop={t:+(clock()-R.chargeAt).toFixed(1),T:R.lastT};ev('drop');
+  const sum=summarize(R.events);
+  say(`배출. 총 ${mmss(sum.total)}${sum.dtr!=null?`, DTR ${sum.dtr.toFixed(0)}퍼센트`:''}`,'go');
+  const rec={id:'r'+Date.now(),date:nowLocal(),bean:{...bean},prof:{dtr:P.dtr,dev:P.dev,drop:P.drop,fcWin:P.fcWin,charge:P.charge},samples:R.samples.map(s=>[s.t,+s.T.toFixed(1),s.r==null?null:+s.r.toFixed(2)]),events:R.events.slice(),sum,notes:{taste:'',color:'',rating:''},sim:R.src==='sim'};
+  recs.unshift(rec);saveRecs();R.savedId=rec.id;renderRecs();
+  if(sim)setTimeout(()=>{if(sim)sim.stop()},1500);
+  updButtons();schedule();
+}
+
+/* ---------- 가짜 로스터 (500W 소형 드럼 근사 모델) ---------- */
+function makeSim(){
+  const s={E:+bean.amb||18,B:+bean.amb||18,P:+bean.amb||18,t:0,fcH:0,on:true,charged:false,timer:null};
+  s.step=()=>{const out=bean.place==='out',amb=+bean.amb||18,batch=+bean.batch||175;
+    const L=(out?1.75:1.6)+(R.cooler?1.4:0),hb=0.007*batch,Cb=batch*1.9;
+    let Pw=550*R.heat/12;if(s.E>=230)Pw=0;
+    const q=s.charged?hb*(s.E-s.B):0;s.E+=(Pw-L*(s.E-amb)-q)/700;
+    if(s.charged){let lat=0;if(s.B>100&&s.B<165)lat=0.12*q;if(s.B>=190&&s.fcH<70){lat=0.45*q;s.fcH++}s.B+=(q-lat)/Cb}
+    s.P+=((s.charged?0.72*s.B+0.28*s.E:s.E)-s.P)/40;s.t+=1};
+  s.charge=()=>{s.charged=true;s.B=+bean.amb||18};
+  s.tick=()=>{if(!s.on)return;s.step();onTemp(s.P+(Math.random()-0.5)*0.3);s.timer=setTimeout(s.tick,1000/(+$('#simSpeed').value||1))};
+  s.stop=()=>{s.on=false;clearTimeout(s.timer);setPill()};
+  return s;
+}
+function startSim(){
+  if(ble.dev){say('보카보카가 연결되어 있어서 가짜 로스터를 켤 수 없어요','warn');return}
+  if(sim)sim.stop();newRoast();R.src='sim';sim=makeSim();
+  const pre=Math.max(0,P.charge-40);while(sim.P<pre&&sim.t<3000)sim.step();
+  sim.tick();setPill();updButtons();say(`가짜 로스터 예열 시작. 투입 온도 ${P.charge}도가 되면 알려드려요`);wake();
+}
+
+/* ---------- 블루투스 ---------- */
+const BASE_SVC=[0xffe0,0xfff0,0xff00,0xffb0,0xffd0,0xfee0,0x180a,0x180f,0x181a,0x1809,'6e400001-b5a3-f393-e0a9-e50e24dcca9e','4fafc201-1fb5-459e-8fcc-c5c9c331914b'];
+const normU=u=>{u=u.trim().toLowerCase();if(/^(0x)?[0-9a-f]{4}$/.test(u))return parseInt(u.replace('0x',''),16);return u};
+const svcList=()=>[...BASE_SVC,...String(S.extraSvc||'').split(/[\s,]+/).filter(Boolean).map(normU)];
+const ble={dev:null,mode:null,chars:[],dec:{},retries:0,t0:0};
+const dlog=[];
+function dl(line){const t=((performance.now()/1000)-ble.t0).toFixed(1);dlog.push(`${t}s ${line}`);if(dlog.length>600)dlog.splice(0,dlog.length-600);const el=$('#dlog');el.textContent=dlog.join('\n');el.scrollTop=el.scrollHeight}
+const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join(' ');
+const short=u=>/^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/.test(u)?u.slice(4,8):u;
+function decodeAll(b){
+  const dv=new DataView(b.buffer,b.byteOffset,b.byteLength),c=[];
+  if(b.length&&[...b].every(x=>(x>=32&&x<127)||x===10||x===13)){const m=String.fromCharCode(...b).match(/-?\d+(\.\d+)?/);if(m)c.push(['ascii',0,+m[0]])}
+  for(let o=0;o+1<b.length;o++){const le=dv.getUint16(o,true),be=dv.getUint16(o,false);c.push(['u16le10',o,le/10],['u16be10',o,be/10],['u16le',o,le],['u16be',o,be],['i16le10',o,dv.getInt16(o,true)/10])}
+  for(let o=0;o+3<b.length;o++)c.push(['f32le',o,dv.getFloat32(o,true)]);
+  for(let o=0;o<b.length;o++)c.push(['u8',o,b[o]]);
+  return c;
+}
+function decodeOne(b,mode,off){const c=decodeAll(b).find(x=>x[0]===mode&&x[1]===(+off||0));return c?c[2]:null}
+function pickDecoder(pk){
+  const keys={};pk.forEach((b,pi)=>decodeAll(b).forEach(([m,o,v])=>{const k=m+'@'+o;(keys[k]=keys[k]||{m,o,v:[]}).v[pi]=v}));
+  const pref=['ascii','u16le10','u16be10','i16le10','f32le','u16le','u16be','u8'];let best=null;
+  for(const k in keys){const c=keys[k];if(c.v.length!==pk.length||c.v.some(v=>v==null||!isFinite(v)||v<0||v>300))continue;
+    let md=0;for(let i=1;i<c.v.length;i++)md+=Math.abs(c.v[i]-c.v[i-1]);md/=Math.max(1,c.v.length-1);
+    const score=md+(md===0?5:0)+(c.v[0]<5?3:0)+pref.indexOf(c.m)*0.05+c.o*0.01;if(!best||score<best.score)best={...c,score}}
+  return best;
+}
+function onPacket(ch,dv){
+  const b=new Uint8Array(dv.buffer,dv.byteOffset,dv.byteLength),u=ch.uuid;
+  const ascii=[...b].every(x=>x>=32&&x<127)?` "${String.fromCharCode(...b)}"`:'';
+  const c=decodeAll(b).filter(x=>x[1]===0&&['u16le10','u16be10'].includes(x[0])).map(x=>`${x[0]}=${x[2]}`).join(' ');
+  dl(`◀ ${short(u)} [${hex(b)}]${ascii} ${c}`);
+  if(ble.mode!=='temp')return;
+  if(S.chr&&normU(S.chr)!==u&&short(u)!==String(S.chr).toLowerCase())return;
+  let d=ble.dec[u];if(!d)d=ble.dec[u]={pk:[],m:null,o:0};
+  if(S.parse!=='auto'){d.m=S.parse;d.o=+S.off||0}
+  if(!d.m){d.pk.push(b);if(d.pk.length<6)return;const best=pickDecoder(d.pk);if(!best){d.pk.shift();return}d.m=best.m;d.o=best.o;ble.tempChar=u;$('#bleNote').textContent=`자동 해석: 채널 ${short(u)} · ${best.m} (위치 ${best.o}). 화면 온도와 다르면 설정에서 해석 방식을 바꾸세요.`;dl(`★ 온도 채널 ${short(u)} → ${best.m}@${best.o}`)}
+  if(ble.tempChar&&ble.tempChar!==u)return;ble.tempChar=u;
+  const v=decodeOne(b,d.m,d.o);if(v!=null)onTemp(v);
+}
+async function setupGatt(){
+  const server=await ble.dev.gatt.connect();ble.chars=[];
+  const svcs=await server.getPrimaryServices();dl(`서비스 ${svcs.length}개`);
+  for(const s of svcs){dl(`■ 서비스 ${short(s.uuid)}`);let cs=[];try{cs=await s.getCharacteristics()}catch(e){dl('  특성 읽기 실패 '+e.message)}
+    for(const c of cs){const p=c.properties,pr=['read','write','writeWithoutResponse','notify','indicate'].filter(k=>p[k]);dl(`  ├ ${short(c.uuid)} [${pr.join(',')}]`);ble.chars.push(c);
+      if(p.read){try{const v=await c.readValue();dl(`  │ 읽기값 [${hex(new Uint8Array(v.buffer))}]`)}catch(e){dl('  │ 읽기 실패')}}
+      if(p.notify||p.indicate){try{c.addEventListener('characteristicvaluechanged',e=>onPacket(c,e.target.value));await c.startNotifications();dl('  │ 알림 구독 시작')}catch(e){dl('  │ 구독 실패 '+e.message)}}}}
+  $('#wChar').innerHTML=ble.chars.filter(c=>c.properties.write||c.properties.writeWithoutResponse).map((c,i)=>`<option value="${esc(c.uuid)}">${esc(short(c.uuid))}</option>`).join('')||'<option value="">쓰기 채널 없음</option>';
+}
+async function bleConnect(mode,all){
+  if(!navigator.bluetooth){bleUnavailable();return}
+  try{
+    if(sim){sim.stop();sim=null}
+    ble.t0=performance.now()/1000;ble.mode=mode;ble.dec={};ble.tempChar=null;
+    const opt=all?{acceptAllDevices:true,optionalServices:svcList()}:{filters:[{namePrefix:'BOCA'}],optionalServices:svcList()};
+    const dev=await navigator.bluetooth.requestDevice(opt);
+    ble.dev=dev;dl(`기기 선택: ${dev.name||'(이름 없음)'} ${dev.id}`);
+    dev.addEventListener('gattserverdisconnected',onDisc);
+    await setupGatt();ble.retries=0;
+    if(mode==='temp'){if(R.src!=='ble')newRoast();R.src='ble';say('보카보카 연결됨. 예열을 시작하세요');wake()}
+    setPill();updButtons();
+  }catch(e){dl('오류: '+e.message);if(e.name!=='NotFoundError')$('#bleNote').textContent='연결 실패: '+e.message;else $('#bleNote').textContent='기기 선택이 취소됐어요.'}
+}
+async function onDisc(){
+  dl('연결 끊김');setPill();
+  if(ble.retries<3&&ble.dev){ble.retries++;say('로스터 연결이 끊겼어요. 다시 연결하는 중','bad');try{await new Promise(r=>setTimeout(r,1500));await setupGatt();dl('재연결 성공');setPill();return}catch(e){dl('재연결 실패 '+e.message)}}
+  ble.dev=null;setPill();
+}
+function bleUnavailable(){
+  const inFrame=window.top!==window.self;
+  $('#bleNote').innerHTML=inFrame?'이 미리보기 화면 안에서는 블루투스를 쓸 수 없어요. 가짜 로스터로 시험해 보시고, 실제 연결은 안내드린 https 주소(GitHub Pages)에서 크롬으로 열어주세요.':'이 브라우저에서는 블루투스를 쓸 수 없어요. 안드로이드 크롬에서 https 주소로 열어주세요.';
+  dl('블루투스 사용 불가 환경');
+}
+
+/* ---------- 그래프 ---------- */
+function drawChart(cv,d){
+  const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1,W=r.width,H=r.height;if(!W||!H)return;
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);
+  const sm=d.samples,tMax=Math.max(720,(sm.length?sm[sm.length-1][0]:0)+60,d.dropAt?d.dropAt+40:0,d.predAt?d.predAt+40:0);
+  const L=36,Rm=34,T=12,B=24,pw=W-L-Rm,ph=H-T-B,tMin=60,tTop=240,rTop=30;
+  const X=t=>L+t/tMax*pw,Y=v=>T+(1-(v-tMin)/(tTop-tMin))*ph,YR=v=>T+(1-v/rTop)*ph;
+  c.font='11px "IBM Plex Sans KR",system-ui,sans-serif';c.lineWidth=1;
+  if(d.prof&&d.prof.fcWin){c.fillStyle='rgba(233,199,154,.07)';c.fillRect(X(d.prof.fcWin[0]),T,X(d.prof.fcWin[1])-X(d.prof.fcWin[0]),ph)}
+  c.strokeStyle='#33281f';c.fillStyle='#8f7d69';
+  for(let v=80;v<=tTop;v+=40){c.beginPath();c.moveTo(L,Y(v));c.lineTo(L+pw,Y(v));c.stroke();c.fillText(v,4,Y(v)+4)}
+  for(let v=10;v<=rTop;v+=10){c.fillStyle='#6f8fb3';c.fillText(v,L+pw+6,YR(v)+4)}
+  const step=tMax>1200?300:120;c.fillStyle='#8f7d69';
+  for(let t=step;t<tMax;t+=step){c.strokeStyle='#2a2119';c.beginPath();c.moveTo(X(t),T);c.lineTo(X(t),T+ph);c.stroke();if(W>360||t%240===0)c.fillText(mmss(t),X(t)-12,H-7)}
+  const hl=(v,col,lab,right)=>{c.setLineDash([4,4]);c.strokeStyle=col;c.beginPath();c.moveTo(L,Y(v));c.lineTo(L+pw,Y(v));c.stroke();c.setLineDash([]);c.fillStyle=col;c.fillText(lab,right?L+pw-c.measureText(lab).width-4:L+4,Y(v)-4)};
+  if(d.fcT)hl(d.fcT,'#a88b6a','1차 기준 '+d.fcT);
+  if(d.prof&&d.prof.drop)hl(d.prof.drop,'#6f9a72','배출 목표 '+d.prof.drop,true);
+  const line=(pts,col,w,yf)=>{c.strokeStyle=col;c.lineWidth=w;c.beginPath();let on=false;for(const p of pts){if(p[1]==null){on=false;continue}const x=X(p[0]),y=Math.max(T,Math.min(T+ph,yf(p[1])));on?c.lineTo(x,y):c.moveTo(x,y);on=true}c.stroke();c.lineWidth=1};
+  if(d.ref)line(d.ref.samples.map(s=>[s[0],s[1]]),'rgba(255,138,61,.28)',2,Y);
+  if(!sm.length){c.fillStyle='#b5a28c';c.font='14px "IBM Plex Sans KR",system-ui,sans-serif';c.fillText(d.empty||'투입하면 그래프가 시작돼요',L+12,T+ph/2);return}
+  const tpT=d.tpT??60;
+  line(sm.map(s=>[s[0],s[0]>=tpT+20&&s[2]!=null&&s[2]>=0?s[2]:null]),'#8fc3ff',2,YR);
+  line(sm.map(s=>[s[0],s[1]]),'#ff8a3d',2.6,Y);
+  const vline=(t,col,lab,dash)=>{if(t==null)return;c.strokeStyle=col;if(dash)c.setLineDash([5,4]);c.beginPath();c.moveTo(X(t),T);c.lineTo(X(t),T+ph);c.stroke();c.setLineDash([]);c.fillStyle=col;const tw=c.measureText(lab).width;c.fillText(lab,Math.min(X(t)+3,L+pw-tw),T+12+(vline.n++%3)*13)};vline.n=0;
+  const nm={tp:'TP',dry:'옐로우',fc:'1차',drop:'배출'};
+  for(const e of d.events){if(nm[e.type])vline(e.t,e.type==='fc'?'#ffc857':e.type==='drop'?'#9fd8a0':'#b5a28c',nm[e.type]);if(e.type==='cool'&&e.v)vline(e.t,'#8fc3ff','쿨러')}
+  if(d.predAt)vline(d.predAt,'#ffc857','1차 예상',true);
+  if(d.dropAt&&!d.events.some(e=>e.type==='drop'))vline(d.dropAt,'#9fd8a0','배출 예정',true);
+}
+
+/* ---------- 화면 갱신 ---------- */
+let raf=0;const schedule=()=>{if(!raf)raf=requestAnimationFrame(()=>{raf=0;render()})};
+function render(){
+  updButtons();
+  const now=clock(),t=R.charged?now-R.chargeAt:null,r=lastRor();
+  $('#oTime').textContent=R.charged?mmss(R.drop?R.drop.t:t):'--:--';
+  $('#oStage').textContent=phaseName()+(R.charged?'':R.lastT!=null?` · 목표 ${P.charge}℃`:'');
+  $('#oT').textContent=f1(R.lastT);
+  $('#oTsub').textContent=R.tp?`TP ${Math.round(R.tp.T)}℃ ${mmss(R.tp.t)}`:' ';
+  $('#oR').textContent=R.charged&&R.tp?f1(r):'--';
+  $('#oRsub').textContent=R.pred&&!R.fc?`1차 예상 ${mmss(R.pred.at)}`:R.fc?`1차 ${mmss(R.fc.t)}`:' ';
+  if(R.fc){const end=R.drop?R.drop.t:t,dev=end-R.fc.t;$('#oD').textContent=(dev/end*100).toFixed(1)+'%';$('#oDsub').textContent=`발현 ${mmss(dev)} · 목표 ${P.dtr}%`}
+  else{$('#oD').textContent='--';$('#oDsub').textContent=`목표 DTR ${P.dtr}%`}
+  const h=heatAdvice();let main=h.txt,sub='',lvl=h.lvl;
+  if(R.charged&&!R.drop){if(R.fc){const dt=dropTarget();sub=`배출까지 ${mmss(dt-t)} (예정 ${mmss(dt)}, 목표 ${P.drop}℃)`}else if(R.pred)sub=`1차 예상 ${mmss(R.pred.at)} · ${mmss(R.pred.eta)} 후 · 크랙 때 RoR 약 ${R.pred.ror.toFixed(1)}`;else sub=`목표 1차 ${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}`}
+  if(!R.charged&&R.lastT!=null)sub=R.lastT>=P.charge-2?'지금 투입하세요':`현재 ${f1(R.lastT)}℃ → ${P.charge}℃`;
+  if(R.flash&&now<R.flash.until&&R.flash.lvl!=='info'){main=R.flash.text;lvl=R.flash.lvl;sub=h.txt}
+  const a=$('#advice');a.className='advice '+lvl;a.innerHTML=esc(main)+(sub?`<small>${esc(sub)}</small>`:'');
+  const end=R.drop?R.drop.t:t||0,dry=R.dry?R.dry.t:(R.charged?Math.min(end,end):0),fc=R.fc?R.fc.t:null;
+  const segs=!R.charged||!end?[]:[['건조',R.dry?R.dry.t:end,'#d9b77a'],['갈변',R.dry?(fc??end)-R.dry.t:0,'#b9774a'],['발현',fc!=null?end-fc:0,'#7a4a2c']];
+  $('#phase').innerHTML=segs.filter(s=>s[1]>0).map(s=>`<div style="width:${s[1]/end*100}%;background:${s[2]}">${s[0]} ${Math.round(s[1]/end*100)}%</div>`).join('');
+  const ref=S.refId?recs.find(x=>x.id===S.refId):null;
+  drawChart($('#cv'),{samples:R.samples.map(s=>[s.t,s.T,s.r]),events:R.events,prof:P,fcT:+S.fcT,predAt:!R.fc&&R.pred?R.pred.at:null,dropAt:R.fc&&!R.drop?dropTarget():null,ref,tpT:R.tp?R.tp.t:9999});
+}
+function updButtons(){$('#bCharge').disabled=R.charged||R.lastT==null;$('#bFc').disabled=!R.charged||!!R.fc||!!R.drop;$('#bDrop').disabled=!R.charged||!!R.drop;$('#bCool').classList.toggle('on',R.cooler);$('#hVal').textContent=R.heat}
+function setPill(){const p=$('#srcPill');if(ble.dev&&ble.dev.gatt.connected){p.className='pill on';p.textContent=(ble.dev.name||'로스터')+' 연결됨'}else if(sim&&sim.on){p.className='pill sim';p.textContent='가짜 로스터'}else if(R.src==='ble'){p.className='pill off';p.textContent='연결 끊김'}else{p.className='pill';p.textContent='연결 안 됨'}}
+let wl=null;async function wake(){try{if('wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(R.charged||sim))wake()});
+
+/* ---------- 생두 화면 ---------- */
+const BF=['name','process','level','altMin','altMax','moisture','density','screen','batch','place','amb','notes'];
+function fillBean(){BF.forEach(k=>{const el=$('#b-'+k);if(el)el.value=bean[k]??''})}
+function renderProfile(){
+  P=profile(bean);
+  $('#profCard').innerHTML=`<h3 style="margin-top:0">${esc(bean.name||'생두')} · ${esc(P.levelName)}</h3>
+  <div class="kv"><div><b>투입 온도</b><span class="num">${P.charge}℃</span></div><div><b>1차 목표 시점</b><span class="num">${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}</span></div>
+  <div><b>1차 기준 온도 (내 기계)</b><span class="num">${f1(S.fcT)}℃</span></div><div><b>배출 목표 온도</b><span class="num">${P.drop}℃</span></div>
+  <div><b>DTR 목표</b><span class="num">${P.dtr}%</span></div><div><b>발현 시간</b><span class="num">${mmss(P.dev[0])}~${mmss(P.dev[1])}</span></div></div>
+  <p class="small">밀도 분류: ${esc(P.dcls)}</p>
+  <h3>화력 계획 (12단계)</h3><ul class="tips">${P.plan.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+  <h3>이 생두의 포인트</h3><ul class="tips">${P.notes.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+  <h3>볶기 전 확인</h3><ul class="tips">${P.warn.map(x=>`<li class="w">${esc(x)}</li>`).join('')}</ul>`;
+  schedule();
+}
+$('#beanForm').addEventListener('input',e=>{const k=e.target.id.replace('b-','');if(!BF.includes(k))return;const v=e.target.value;bean[k]=e.target.type==='number'&&v!==''?+v:v;LS.set(K.bean,bean);renderProfile()});
+
+/* ---------- 기록 화면 ---------- */
+let openId=null;
+function renderRecs(){
+  $('#recList').innerHTML=recs.length?recs.map(x=>{const s=x.sum||{};return `<button class="rc" data-id="${esc(x.id)}"><span class="t">${esc(x.bean&&x.bean.name||'생두')}</span><span class="s num">${s.fc?'1차 '+mmss(s.fc.t):''}<br>${s.dtr!=null?'DTR '+s.dtr.toFixed(1)+'%':''}</span><span class="m">${esc(x.date)} · ${esc(x.bean&&x.bean.batch||'')}g${x.sim?' · 가짜 로스터':''}${x.approx?' · 그래프 판독 근사값':''}${x.notes&&x.notes.rating?' · ★'+esc(x.notes.rating):''}</span></button>`}).join(''):'<p class="small">아직 기록이 없어요.</p>';
+  const x=recs.find(r=>r.id===openId);const box=$('#recDetail');
+  if(!x){box.innerHTML='';return}
+  const s=x.sum||{},dg=diagnose(x.samples,x.events,s,x.prof||P);
+  box.innerHTML=`<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">${esc(x.bean&&x.bean.name)} · ${esc(x.date)}</h3>
+  ${x.approx?'<p class="small">첫 로스팅 그래프 사진에서 읽어 만든 근사값이에요.</p>':''}
+  <div class="fig" style="height:260px;min-height:200px"><canvas id="rcv"></canvas></div>
+  <div class="kv" style="margin-top:10px"><div><b>총 시간</b><span class="num">${mmss(s.total)}</span></div><div><b>투입 온도</b><span class="num">${s.charge&&s.charge.T!=null?f1(s.charge.T):'--'}</span></div>
+  <div><b>TP</b><span class="num">${s.tp?Math.round(s.tp.T)+'℃ '+mmss(s.tp.t):'--'}</span></div><div><b>1차</b><span class="num">${s.fc?f1(s.fc.T)+'℃ '+mmss(s.fc.t):'--'}</span></div>
+  <div><b>발현</b><span class="num">${mmss(s.dev)}</span></div><div><b>DTR</b><span class="num">${s.dtr!=null?s.dtr.toFixed(1)+'%':'--'}</span></div></div>
+  <h3>자동 진단</h3><div class="diag">${dg.map(d=>`<div class="${d[0]}">${esc(d[1])}</div>`).join('')}</div>
+  <h3>맛 기록</h3><div class="form"><label class="full">맛<input id="nTaste" value="${esc(x.notes&&x.notes.taste)}"></label><label>원두 색·아그트론<input id="nColor" value="${esc(x.notes&&x.notes.color)}"></label><label>평점 (1~5)<input id="nRate" type="number" min="1" max="5" value="${esc(x.notes&&x.notes.rating)}"></label></div>
+  <div class="btns"><button id="rRef">${S.refId===x.id?'기준 곡선 해제':'기준 곡선으로 사용'}</button>${s.fc&&!s.fc.auto?`<button id="rCal">1차 ${f1(s.fc.T)}℃로 보정</button>`:''}<button id="rCopy">기록 복사</button><button id="rDel" class="danger">삭제</button><button id="rClose">닫기</button></div><div class="small" id="rMsg"></div></div>`;
+  requestAnimationFrame(()=>drawChart($('#rcv'),{samples:x.samples,events:x.events,prof:x.prof,fcT:s.fc?s.fc.T:null,tpT:s.tp?s.tp.t:60}));
+  const upd=()=>{x.notes={taste:$('#nTaste').value,color:$('#nColor').value,rating:$('#nRate').value};saveRecs()};['#nTaste','#nColor','#nRate'].forEach(q=>$(q).addEventListener('change',()=>{upd();renderRecs()}));
+  $('#rRef').onclick=()=>{S.refId=S.refId===x.id?null:x.id;LS.set(K.set,S);renderRecs();schedule()};
+  if($('#rCal'))$('#rCal').onclick=()=>{S.fcT=+(+s.fc.T).toFixed(1);LS.set(K.set,S);fillSet();renderProfile();$('#rMsg').textContent=`1차 기준 온도를 ${S.fcT}℃로 바꿨어요.`};
+  $('#rCopy').onclick=()=>copy(JSON.stringify(x),'#rMsg');
+  $('#rDel').onclick=()=>ask('이 기록을 삭제할까요?',()=>{recs=recs.filter(r=>r.id!==x.id);if(S.refId===x.id){S.refId=null;LS.set(K.set,S)}openId=null;saveRecs();renderRecs()});
+  $('#rClose').onclick=()=>{openId=null;renderRecs()};
+}
+$('#recList').addEventListener('click',e=>{const b=e.target.closest('.rc');if(!b)return;openId=b.dataset.id;renderRecs();window.scrollTo({top:0})});
+async function copy(text,msgSel){try{await navigator.clipboard.writeText(text);$(msgSel).textContent='복사했어요. 대화에 붙여넣으면 돼요.'}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){}ta.remove();$(msgSel).textContent=ok?'복사했어요.':'복사가 막혀 있어요. 길게 눌러 직접 복사해 주세요.'}}
+$('#bImp').onclick=()=>{try{let d=JSON.parse($('#impText').value);if(!Array.isArray(d))d=[d];let n=0;for(const x of d){if(x&&x.id&&Array.isArray(x.samples)&&Array.isArray(x.events)){if(!recs.some(r=>r.id===x.id)){x.sum=summarize(x.events);recs.push(x);n++}}}saveRecs();renderRecs();$('#impMsg').textContent=`${n}개를 가져왔어요.`}catch(e){$('#impMsg').textContent='형식이 맞지 않아요.'}};
+$('#bExpAll').onclick=()=>copy(JSON.stringify(recs),'#impMsg');
+function ask(text,yes){$('#mText').textContent=text;$('#modal').classList.add('show');$('#mYes').onclick=()=>{$('#modal').classList.remove('show');yes()};$('#mNo').onclick=()=>$('#modal').classList.remove('show')}
+
+/* ---------- 설정 ---------- */
+const SF=['fcT','yellowT','lead','parse','off','chr','extraSvc','voice','vib'];
+function fillSet(){SF.forEach(k=>{$('#s-'+k).value=S[k]??''})}
+$('#v-set').addEventListener('input',e=>{const k=e.target.id.replace('s-','');if(!SF.includes(k))return;const v=e.target.value;S[k]=e.target.type==='number'?(v===''?DEF_SET[k]:+v):v;LS.set(K.set,S);if(k==='fcT')renderProfile();if(k==='parse'||k==='off')ble.dec={}});
+$('#bTestVoice').onclick=()=>speak('음성 알림 시험입니다. 1차 크랙 약 1분 전.','warn');
+
+/* ---------- 버튼 ---------- */
+$$('.tabs button').forEach(b=>b.onclick=()=>{$$('.tabs button').forEach(x=>x.classList.toggle('on',x===b));$$('.view').forEach(v=>v.classList.toggle('show',v.id==='v-'+b.dataset.v));if(b.dataset.v==='roast')schedule();if(b.dataset.v==='rec')renderRecs();window.scrollTo({top:0})});
+$('#bCharge').onclick=()=>doCharge(false);
+$('#bFc').onclick=()=>markFc(false);
+$('#bDrop').onclick=doDrop;
+$('#bCool').onclick=()=>{R.cooler=!R.cooler;if(R.charged)ev('cool',{v:R.cooler?1:0});if(R.cooler&&R.charged&&!R.fc&&!R.drop)say('1차 전에 쿨러를 켜면 온도가 멈춰요. 배출 때 켜세요','bad');updButtons();schedule()};
+const setHeat=v=>{v=Math.max(1,Math.min(12,v));if(v===R.heat)return;R.heat=v;if(R.charged&&!R.drop)ev('heat',{v});updButtons()};
+$('#hMinus').onclick=()=>setHeat(R.heat-1);$('#hPlus').onclick=()=>setHeat(R.heat+1);
+$('#bSim').onclick=startSim;
+$('#bBle').onclick=()=>bleConnect('temp',false);
+$('#dScan').onclick=()=>bleConnect('scan',false);
+$('#dAll').onclick=()=>bleConnect('scan',true);
+$('#dCopy').onclick=()=>{const head=`[로스트 내비 기기 분석] ${nowLocal()} ${navigator.userAgent}\n`;copy(head+dlog.join('\n'),'#bleNote');$('#dCopy').textContent='복사했어요';setTimeout(()=>$('#dCopy').textContent='기록 복사',1500)};
+$('#dClear').onclick=()=>{dlog.length=0;$('#dlog').textContent='아직 기록이 없어요.'};
+$('#wSend').onclick=async()=>{const c=ble.chars.find(x=>x.uuid===$('#wChar').value);const bytes=($('#wHex').value.match(/[0-9a-fA-F]{2}/g)||[]).map(h=>parseInt(h,16));if(!c||!bytes.length){dl('보낼 채널이나 값이 없어요');return}try{const u=new Uint8Array(bytes);c.properties.writeWithoutResponse&&c.writeValueWithoutResponse?await c.writeValueWithoutResponse(u):await c.writeValue(u);dl(`▶ ${short(c.uuid)} [${hex(u)}]`)}catch(e){dl('보내기 실패 '+e.message)}};
+$('#bReset').onclick=()=>{const go=()=>{if(sim){sim.stop();sim=null}const src=R.src==='ble'&&ble.dev?'ble':null;newRoast();R.src=src;alerts.length=0;$('#alog').innerHTML='<div class="small">아직 알림이 없어요.</div>';setPill();updButtons();schedule()};if(R.charged&&!R.drop)ask('진행 중인 로스팅을 버리고 새로 시작할까요?',go);else go()};
+document.addEventListener('click',()=>{try{if(actx&&actx.state==='suspended')actx.resume()}catch(e){}},{passive:true});
+new ResizeObserver(()=>schedule()).observe($('#cv'));
+setInterval(()=>{if(R.charged&&!R.drop)schedule()},1000);
+
+fillBean();fillSet();renderProfile();renderRecs();updButtons();setPill();
+if(!navigator.bluetooth)bleUnavailable();
+}
+</script>
+</body>
+</html>
