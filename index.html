@@ -999,7 +999,7 @@ function photoHtml(x){
 }
 
 /* ---------- 기록 화면 ---------- */
-let openId=null;
+let openId=null,editId=null;
 function recCsv(x){
   const q=v=>{v=v==null?'':String(v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   const s=summarize(x.events||[]),em=(lab,e)=>`# ${q(lab)},${e?q(mmss(e.t))+','+q(e.T):','}\n`;
@@ -1022,7 +1022,24 @@ function renderRecs(){
   const x=recs.find(r=>r.id===openId);const box=$('#recDetail');
   if(!x){box.innerHTML='';return}
   const s=x.sum=summarize(x.events||[]),dg=diagnose(x.samples,x.events,s,x.prof||P);
-  box.innerHTML=`<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">${esc(x.bean&&x.bean.name)} · ${esc(x.date)}</h3>
+  const xb=x.bean||{},PN={washed:'워시드',natural:'내추럴',honey:'허니',anaerobic:'무산소·인퓨즈드',other:'기타'},LN={l:'약배전',lm:'중약배전',m:'중배전'};
+  const opt=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${k}"${k===v?' selected':''}>${t}</option>`).join('');
+  box.innerHTML=`<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">${esc(xb.name)} · ${esc(x.date)}</h3>
+  <p class="small" style="margin:-4px 0 8px">${esc(PN[xb.process]||'')}${xb.batch?` · ${esc(xb.batch)}g`:''}${xb.level?` · 목표 ${esc(LN[xb.level]||'')}`:''} <button id="rEditBtn" style="min-height:34px;padding:0 10px;margin-left:6px">✏️ 생두 정보 수정</button></p>
+  <div id="rEdit" class="card" style="background:var(--panel2);margin-bottom:10px" ${editId===x.id?'':'hidden'}>
+    <div class="form">
+      <label class="full">보관함에서 고르기 (선택)<select id="eLib"><option value="">직접 입력</option>${beans.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select></label>
+      <label class="full">생두 이름<input id="eName" value="${esc(xb.name)}"></label>
+      <label>가공방식<select id="eProc">${opt(PN,xb.process)}</select></label>
+      <label>목표 배전도<select id="eLevel">${opt(LN,xb.level||'lm')}</select></label>
+      <label>투입량 (g)<input id="eBatch" type="number" inputmode="numeric" value="${esc(xb.batch)}"></label>
+      <label>장소<select id="ePlace">${opt({in:'실내',out:'야외'},xb.place||'in')}</select></label>
+      <label>주변 기온 (℃)<input id="eAmb" type="number" inputmode="numeric" value="${esc(xb.amb)}"></label>
+      <label>로스팅 일시<input id="eDate" value="${esc(x.date)}"></label>
+    </div>
+    <div class="btns"><button id="eSave" class="primary">저장</button><button id="eCancel">취소</button></div>
+    <p class="small" style="margin:6px 0 0">보관함에서 고르면 산지·고도·수분·밀도 같은 나머지 정보도 그 생두 것으로 바뀌어요. 이름이 같은 생두끼리 기준 곡선과 투입 온도 추천에 쓰여요.</p>
+  </div>
   <p class="small" style="margin:0 0 6px">그래프를 누르거나 손가락으로 옆으로 밀면 그 시점의 온도와 RoR이 보여요.</p>
   ${x.approx?'<p class="small">그래프나 일지에서 옮긴 근사값이에요.</p>':''}${x.interrupted?'<p class="small">배출 전에 끊긴 기록이에요. 자동 저장된 곳까지 남아 있어요.</p>':''}
   <div class="fig" style="height:330px;min-height:260px"><canvas id="rcv"></canvas></div>
@@ -1046,7 +1063,13 @@ function renderRecs(){
     catch(err){$('#phMsg').textContent='분석 실패: '+(err&&err.message||err)}};
   const cal=$('#phCal');if(cal)cal.onclick=()=>{const v=num($('#phTrue').value);if(v==null||!x.photo)return;S.agOff=Math.round((v-agBase(x.photo.L50,x.photo.v||1))*2)/2;S.calMod=Date.now();LS.set(K.set,S);fillSet();syncSoon();renderRecs()};
   $('#rDel').onclick=()=>ask('이 기록을 삭제할까요? 동기화된 다른 기기에서도 지워져요.',()=>{recs=recs.filter(r=>r.id!==x.id);addTomb(x.id);if(S.refId===x.id){S.refId=null;LS.set(K.set,S)}openId=null;saveRecs();renderRecs();renderProfile()});
-  $('#rClose').onclick=()=>{openId=null;renderRecs()};
+  $('#rClose').onclick=()=>{openId=null;editId=null;renderRecs()};
+  $('#rEditBtn').onclick=()=>{editId=editId===x.id?null:x.id;$('#rEdit').hidden=editId!==x.id};
+  $('#eCancel').onclick=()=>{editId=null;$('#rEdit').hidden=true};
+  $('#eLib').onchange=e=>{const b=beans.find(q=>q.id===e.target.value);if(!b)return;$('#eName').value=b.name||'';$('#eProc').value=b.process||'other';$('#eLevel').value=b.level||'lm'};
+  $('#eSave').onclick=()=>{const lib=beans.find(q=>q.id===$('#eLib').value);const nb={...(x.bean||{}),...(lib?(({id,mod,...r})=>r)(lib):{})};
+    nb.name=$('#eName').value.trim()||nb.name;nb.process=$('#eProc').value;nb.level=$('#eLevel').value;const bt=$('#eBatch').value;nb.batch=bt===''?'':+bt;nb.place=$('#ePlace').value;const am=$('#eAmb').value;nb.amb=am===''?'':+am;
+    x.bean=nb;const dt=$('#eDate').value.trim();if(dt)x.date=dt;x.mod=Date.now();editId=null;saveRecs();renderRecs();renderProfile();renderLib();$('#rMsg').textContent='생두 정보를 고쳤어요.'};
 }
 $('#recList').addEventListener('click',e=>{const b=e.target.closest('.rc');if(!b)return;openId=b.dataset.id;renderRecs();window.scrollTo({top:0})});
 async function copy(text,msgSel){try{await navigator.clipboard.writeText(text);$(msgSel).textContent='복사했어요.'}catch(e){const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){}ta.remove();$(msgSel).textContent=ok?'복사했어요.':'복사가 막혀 있어요. 길게 눌러 직접 복사해 주세요.'}}
