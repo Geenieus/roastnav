@@ -88,7 +88,27 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 .alog div{padding:4px 0;border-bottom:1px solid var(--line)}
 @media(max-width:600px){.gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.ctl button{font-size:15px}}
 </style>
+<style>
+.setup{margin-bottom:12px;border-color:#5a4636}
+.setup h2{margin:0 0 10px;font-size:20px}
+.chips{display:flex;gap:8px;margin-top:8px}.chips button{flex:1;min-height:40px}.chips button.on{background:#5a3a1c;border-color:#c08a50;font-weight:700}
+</style>
 <main id="v-roast" class="view show wrap">
+  <section class="card setup" id="setupCard">
+    <h2>오늘의 로스팅</h2>
+    <div class="form">
+      <label class="full">생두<select id="su-bean"></select></label>
+      <label>투입량 (g)<input id="su-batch" type="number" inputmode="numeric"></label>
+      <label>목표 배전도<select id="su-level"><option value="l">약배전</option><option value="lm">중약배전</option><option value="m">중배전</option></select></label>
+      <label>장소<select id="su-place"><option value="in">실내</option><option value="out">야외</option></select></label>
+      <label>주변 기온 (℃)<input id="su-amb" type="number" inputmode="numeric"></label>
+    </div>
+    <div class="chips" id="su-chips"><button data-g="150">150g</button><button data-g="175">175g</button><button data-g="200">200g</button></div>
+    <div class="kv" id="su-kv" style="margin-top:10px"></div>
+    <details style="margin-top:8px"><summary>다이얼 계획 · 볶기 전 확인</summary><ul class="tips" id="su-plan"></ul></details>
+    <div class="btns"><button id="su-ble" class="primary">보카보카 연결하고 시작</button><button id="su-sim">가짜 로스터로 연습</button></div>
+    <p class="small" style="margin:6px 0 0">산지·가공·밀도 같은 생두 정보는 생두 탭에서 바꾸거나 사진으로 읽어올 수 있어요. 투입량과 배전도에 따라 투입 온도와 배출 목표가 바로 바뀌어요.</p>
+  </section>
   <div class="gauges">
     <div class="g" id="gTime"><b>시간</b><span class="num" id="oTime">--:--</span><small id="oStage">대기</small></div>
     <div class="g" id="gT"><b>온도 ℃</b><span class="num" id="oT">--</span><small id="oTsub">&nbsp;</small></div>
@@ -597,7 +617,7 @@ async function bleConnect(mode,all){
     ble.dev=dev;dl(`기기 선택: ${dev.name||'(이름 없음)'} ${dev.id}`);
     dev.addEventListener('gattserverdisconnected',onDisc);
     await setupGatt();ble.retries=0;
-    if(mode==='temp'){R.src='ble';say(R.charged?'보카보카 다시 연결됨. 기록을 이어갑니다':'보카보카 연결됨. 다이얼 12로 예열을 시작하세요');wake()}
+    if(mode==='temp'){R.src='ble';renderSetup();say(R.charged?'보카보카 다시 연결됨. 기록을 이어갑니다':'보카보카 연결됨. 다이얼 12로 예열을 시작하세요');wake()}
     setPill();updButtons();
   }catch(e){dl('오류: '+e.message);$('#bleNote').textContent=e.name==='NotFoundError'?'기기 선택이 취소됐어요. 목록에 없으면 기기 탭의 "모든 기기 보기"로 찾아보세요.':'연결 실패: '+e.message}
 }
@@ -618,7 +638,10 @@ function drawChart(cv,d){
   cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);
   const sm=d.samples,refEnd=d.ref&&d.ref.samples.length?d.ref.samples[d.ref.samples.length-1][0]:0;
   const tMax=Math.max(720,(sm.length?sm[sm.length-1][0]:0)+60,d.dropAt?d.dropAt+40:0,d.predAt?d.predAt+40:0,refEnd+20);
-  const L=36,Rm=34,T=12,B=24,pw=W-L-Rm,ph=H-T-B,tMin=60,tTop=240,rTop=30;
+  const hs=[];{let lastPress=-99;for(const e of [...(d.events||[])].filter(e=>e.type==='heat').sort((a,b)=>a.t-b.t)){const tl=e.tLast??e.t;if(hs.length&&e.t-lastPress<=6)hs[hs.length-1].v=e.v;else hs.push({t:e.t,v:e.v});lastPress=tl}}
+  const hsd=hs.filter((h,i)=>i===0||h.v!==hs[i-1].v);
+  const stripH=hsd.length?Math.max(46,Math.min(72,H*0.2)):0;
+  const L=36,Rm=34,T=12,B=24,pw=W-L-Rm,ph=H-T-B-(stripH?stripH+8:0),tMin=60,tTop=240,rTop=30;
   const X=t=>L+t/tMax*pw,Y=v=>T+(1-(v-tMin)/(tTop-tMin))*ph,YR=v=>T+(1-v/rTop)*ph;
   cv._map={L,pw,T,ph,tMax,X,Y,YR,tMin,tTop,rTop,W,H,sm,events:d.events||[],ref:d.ref||null,tpT:d.tpT??60};attachHover(cv);
   c.font='11px "IBM Plex Sans KR",system-ui,sans-serif';c.lineWidth=1;
@@ -627,7 +650,17 @@ function drawChart(cv,d){
   for(let v=80;v<=tTop;v+=40){c.beginPath();c.moveTo(L,Y(v));c.lineTo(L+pw,Y(v));c.stroke();c.fillText(v,4,Y(v)+4)}
   for(let v=10;v<=rTop;v+=10){c.fillStyle='#6f8fb3';c.fillText(v,L+pw+6,YR(v)+4)}
   const step=tMax>1200?300:120;c.fillStyle='#8f7d69';
-  for(let t=step;t<tMax;t+=step){c.strokeStyle='#2a2119';c.beginPath();c.moveTo(X(t),T);c.lineTo(X(t),T+ph);c.stroke();if(W>360||t%240===0)c.fillText(mmss(t),X(t)-12,H-7)}
+  for(let t=step;t<tMax;t+=step){c.strokeStyle='#2a2119';c.beginPath();c.moveTo(X(t),T);c.lineTo(X(t),T+ph+(stripH?stripH+8:0));c.stroke();if(W>360||t%240===0)c.fillText(mmss(t),X(t)-12,H-7)}
+  if(stripH){const y0=T+ph+8,y1=y0+stripH,Yd=v=>y1-4-v/12*(stripH-10);
+    c.fillStyle='rgba(255,255,255,.025)';c.fillRect(L,y0,pw,stripH);c.setLineDash([2,4]);c.strokeStyle='#3a2e25';
+    for(const v of [0,6,12]){c.beginPath();c.moveTo(L,Yd(v));c.lineTo(L+pw,Yd(v));c.stroke();c.fillStyle='#8f7d69';c.fillText(v,v<10?10:4,Yd(v)+4)}
+    c.setLineDash([]);c.fillStyle='#ff8a3d';c.fillText('다이얼',L+pw+3,y0+stripH/2+4);
+    const endT=Math.max(sm.length?sm[sm.length-1][0]:0,...(d.events||[]).filter(e=>e.type==='drop').map(e=>e.t));
+    c.beginPath();c.moveTo(X(hsd[0].t),Yd(hsd[0].v));for(let i=1;i<hsd.length;i++){c.lineTo(X(hsd[i].t),Yd(hsd[i-1].v));c.lineTo(X(hsd[i].t),Yd(hsd[i].v))}c.lineTo(X(Math.max(endT,hsd[hsd.length-1].t)),Yd(hsd[hsd.length-1].v));
+    c.strokeStyle='#ff8a3d';c.lineWidth=2;c.stroke();c.lineWidth=1;
+    c.font='bold 11px "IBM Plex Sans KR",system-ui,sans-serif';let lx=-99;
+    hsd.forEach((h,i)=>{const x=X(h.t);if(x-lx<26&&i!==hsd.length-1)return;let y=Yd(h.v)-4;if(y<y0+10)y=Yd(h.v)+13;c.fillStyle='#ffb27a';c.fillText(String(h.v),Math.min(x+2,L+pw-20),y);lx=x});
+    c.font='11px "IBM Plex Sans KR",system-ui,sans-serif'}
   const hl=(v,col,lab,right)=>{c.setLineDash([4,4]);c.strokeStyle=col;c.beginPath();c.moveTo(L,Y(v));c.lineTo(L+pw,Y(v));c.stroke();c.setLineDash([]);c.fillStyle=col;c.fillText(lab,right?L+pw-c.measureText(lab).width-4:L+4,Y(v)-4)};
   if(d.fcT)hl(d.fcT,'#a88b6a','1차 기준 '+d.fcT);
   if(d.prof&&d.prof.drop)hl(d.prof.drop,'#6f9a72','배출 목표 '+d.prof.drop,true);
@@ -643,10 +676,6 @@ function drawChart(cv,d){
   for(const e of d.events){if(nm[e.type])vline(e.t,e.type==='fc'?'#ffc857':e.type==='sc'?'#ff5a4e':e.type==='drop'?'#9fd8a0':'#b5a28c',nm[e.type]);if(e.type==='cool'&&e.v)vline(e.t,'#8fc3ff','쿨러')}
   if(d.predAt)vline(d.predAt,'#ffc857','1차 예상',true);
   if(d.dropAt&&!d.events.some(e=>e.type==='drop'))vline(d.dropAt,'#9fd8a0','배출 예정',true);
-  const heats=[];let pv=null;for(const e of d.events)if(e.type==='heat'&&e.v!==pv){heats.push(e);pv=e.v}
-  let lastX=-99,row=0;c.font='bold 11px "IBM Plex Sans KR",system-ui,sans-serif';
-  for(const e of heats){const tv=interpT(sm,e.t)??(sm[0]&&sm[0][1]);if(tv==null)continue;const px=X(e.t),py=Y(tv),txt='다이얼 '+e.v,bw=c.measureText(txt).width+10;row=px-lastX<bw+4?row+1:0;lastX=px;let by=py-26-row*20;if(by<T+40)by=py+12+row*20;const bx=Math.min(Math.max(px-bw/2,L),L+pw-bw);
-    c.strokeStyle='rgba(255,138,61,.8)';c.beginPath();c.moveTo(px,py);c.lineTo(px,by<py?by+16:by);c.stroke();c.fillStyle='#ff8a3d';c.fillRect(bx,by,bw,16);c.fillStyle='#1b130d';c.fillText(txt,bx+5,by+12)}
   if(cv._upd)cv._upd();
 }
 function nearestS(sm,t){if(!sm.length)return null;let lo=0,hi=sm.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(sm[m][0]<=t)lo=m;else hi=m}return Math.abs(sm[lo][0]-t)<=Math.abs(sm[hi][0]-t)?sm[lo]:sm[hi]}
@@ -713,6 +742,7 @@ function render(){
   drawChart($('#cv'),{samples:R.samples.map(s=>[s.t,s.T,s.r]),events:R.events,prof:{...P,drop:dropTemp()},fcT:+S.fcT,predAt:!R.fc&&R.pred?R.pred.at:null,dropAt:R.fc&&!R.drop?dropTarget():null,ref,tpT:R.tp?R.tp.t:9999});
 }
 function updButtons(){
+  {const sc=$('#setupCard');if(sc&&sc.hidden!==!!R.charged){if(R.charged)sc.hidden=true;else renderSetup()}}
   const canCancel=R.charged&&R.autoCharged&&!R.drop&&clock()<R.cancelUntil;
   const bc=$('#bCharge');bc.textContent=canCancel?'오감지 취소':'투입';bc.classList.toggle('cancel',canCancel);bc.disabled=canCancel?false:(R.charged||R.lastT==null);
   const bf=$('#bFc');bf.textContent=R.fc?'2차 크랙':'1차 크랙';bf.disabled=!R.charged||!!R.drop||(!!R.fc&&!!R.sc);
@@ -831,11 +861,35 @@ function renderProfile(){
   <div><b>1차 기준 온도 (내 기계)</b><span class="num">${f1(S.fcT)}℃</span></div><div><b>배출 목표 온도</b><span class="num">${P.drop}℃</span></div>
   <div><b>DTR 목표</b><span class="num">${P.dtr}%</span></div><div><b>발현 시간</b><span class="num">${mmss(P.dev[0])}~${mmss(P.dev[1])}</span></div></div>
   <p class="small">밀도 분류: ${esc(P.dcls)}${bean.agtron?` · 판매처 권장 아그트론 ${esc(bean.agtron)}`:''}<br>이 생두 기록 ${mine.length}회${ref?` · 기준 곡선: ${esc(ref.date)}${S.refId?'':' (자동)'}`:''}</p>
+  <button id="goRoast" class="primary" style="width:100%;margin:6px 0 4px">이 생두로 로스팅 준비 →</button>
   <h3>다이얼 계획 (0~12)</h3><ul class="tips">${P.plan.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
   <h3>이 생두의 포인트</h3><ul class="tips">${P.notes.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
   <h3>볶기 전 확인</h3><ul class="tips">${P.warn.map(x=>`<li class="w">${esc(x)}</li>`).join('')}</ul>`;
+  $('#goRoast').onclick=()=>{$$('.tabs button')[0].click()};
+  renderSetup();
   schedule();
 }
+function renderSetup(){
+  const box=$('#setupCard');if(!box)return;box.hidden=!!R.charged;if(R.charged)return;
+  const sel=$('#su-bean');if(document.activeElement!==sel){const inLib=beans.some(b=>sameBean(b.name,bean.name));
+    sel.innerHTML=(inLib?'':`<option value="" selected>${esc(bean.name||'이름 없는 생두')} (보관함에 없음)</option>`)+beans.map(b=>`<option value="${esc(b.id)}"${sameBean(b.name,bean.name)?' selected':''}>${esc(b.name)}</option>`).join('')+'<option value="__new">+ 새 생두 입력 (생두 탭으로)</option>'}
+  for(const k of ['batch','level','place','amb']){const el=$('#su-'+k);if(el&&document.activeElement!==el)el.value=bean[k]??''}
+  $$('#su-chips button').forEach(b=>b.classList.toggle('on',+b.dataset.g===+bean.batch));
+  const pre=Math.max(+S.preheatT||200,P.charge);
+  $('#su-kv').innerHTML=`<div><b>예열 → 투입</b><span class="num">${pre===P.charge?P.charge+'℃':pre+'→'+P.charge+'℃'}</span></div><div><b>1차 목표</b><span class="num">${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}</span></div><div><b>배출</b><span class="num" style="font-size:17px">1차 후 ${mmss(P.dev[0])}~${mmss(P.dev[1])}</span></div><div><b>배출 목표 온도</b><span class="num">${P.drop}℃</span></div>`;
+  $('#su-plan').innerHTML=P.plan.map(x=>`<li>${esc(x)}</li>`).join('')+P.warn.map(x=>`<li class="w">${esc(x)}</li>`).join('');
+  const con=ble.dev&&ble.dev.gatt&&ble.dev.gatt.connected;$('#su-ble').textContent=con?'연결됨 · 다이얼 12로 예열하세요':'보카보카 연결하고 시작';$('#su-ble').disabled=!!con;
+  $('#su-sim').textContent=sim&&sim.on?'가짜 로스터 예열 중':'가짜 로스터로 연습';
+}
+function setBeanField(k,v){bean[k]=v;LS.set(K.bean,bean);fillBean();renderProfile()}
+$('#su-bean').addEventListener('change',e=>{const v=e.target.value;if(v==='__new'){$$('.tabs button')[1].click();$('#bBeanNew').click();return}const b=beans.find(x=>x.id===v);if(b){bean={...DEF_BEAN,...b};delete bean.id;LS.set(K.bean,bean);fillBean();renderProfile();renderLib()}});
+$('#su-batch').addEventListener('input',e=>{if(e.target.value!=='')setBeanField('batch',+e.target.value)});
+$('#su-amb').addEventListener('input',e=>setBeanField('amb',e.target.value===''?'':+e.target.value));
+$('#su-level').addEventListener('change',e=>setBeanField('level',e.target.value));
+$('#su-place').addEventListener('change',e=>setBeanField('place',e.target.value));
+$('#su-chips').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(b)setBeanField('batch',+b.dataset.g)});
+$('#su-ble').onclick=()=>bleConnect('temp',false);
+$('#su-sim').onclick=()=>{startSim();renderSetup()};
 function renderLib(){
   $('#beanLib').innerHTML=beans.length?beans.map(b=>{const n=recs.filter(r=>r.bean&&sameBean(r.bean.name,b.name)&&!r.sim).length;return `<div><span>${esc(b.name)}${sameBean(b.name,bean.name)?' · 사용 중':''} <span class="small">${n}회</span></span><button data-load="${esc(b.id)}">불러오기</button><button data-del="${esc(b.id)}" class="danger" aria-label="삭제">삭제</button></div>`}).join(''):'<p class="small">저장한 생두가 없어요.</p>';
 }
@@ -971,7 +1025,7 @@ function renderRecs(){
   box.innerHTML=`<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">${esc(x.bean&&x.bean.name)} · ${esc(x.date)}</h3>
   <p class="small" style="margin:0 0 6px">그래프를 누르거나 손가락으로 옆으로 밀면 그 시점의 온도와 RoR이 보여요.</p>
   ${x.approx?'<p class="small">그래프나 일지에서 옮긴 근사값이에요.</p>':''}${x.interrupted?'<p class="small">배출 전에 끊긴 기록이에요. 자동 저장된 곳까지 남아 있어요.</p>':''}
-  <div class="fig" style="height:260px;min-height:200px"><canvas id="rcv"></canvas></div>
+  <div class="fig" style="height:330px;min-height:260px"><canvas id="rcv"></canvas></div>
   <div class="kv" style="margin-top:10px"><div><b>총 시간</b><span class="num">${mmss(s.total)}</span></div><div><b>투입 온도</b><span class="num">${s.charge&&s.charge.T!=null?f1(s.charge.T):'--'}</span></div>
   <div><b>TP</b><span class="num">${s.tp?Math.round(s.tp.T)+'℃ '+mmss(s.tp.t):'--'}</span></div><div><b>1차</b><span class="num">${s.fc?f1(s.fc.T)+'℃ '+mmss(s.fc.t):'--'}</span></div>
   <div><b>발현</b><span class="num">${mmss(s.dev)}</span></div><div><b>DTR</b><span class="num">${s.dtr!=null?s.dtr.toFixed(1)+'%':'--'}</span></div></div>
@@ -1117,7 +1171,10 @@ $('#bCharge').onclick=()=>{if(R.charged&&R.autoCharged&&clock()<R.cancelUntil)ca
 $('#bFc').onclick=()=>{if(R.fc)markSc();else markFc(false)};
 $('#bDrop').onclick=doDrop;
 $('#bCool').onclick=()=>{R.cooler=!R.cooler;if(R.charged)ev('cool',{v:R.cooler?1:0});if(R.cooler&&R.charged&&!R.fc&&!R.drop)say('1차 전에 쿨러를 켜면 온도가 멈춰요. 배출 때 켜세요','bad');updButtons();schedule()};
-function setHeat(v,quiet){v=Math.max(0,Math.min(12,Math.round(v*2)/2));if(v===R.heat)return;R.heat=v;if(R.charged&&!R.drop)ev('heat',{v});updButtons();schedule()}
+function setHeat(v,quiet){v=Math.max(0,Math.min(12,Math.round(v*2)/2));if(v===R.heat)return;R.heat=v;
+  if(R.charged&&!R.drop){const t=+(clock()-R.chargeAt).toFixed(1);let last=null;for(let i=R.events.length-1;i>=0;i--)if(R.events[i].type==='heat'){last=R.events[i];break}
+    if(last&&t-(last.tLast??last.t)<=6){last.v=v;last.tLast=t}else R.events.push({t,type:'heat',v,T:R.lastT==null?null:+R.lastT.toFixed(1)})}
+  updButtons();schedule()}
 $('#hMinus').onclick=()=>setHeat(R.heat-0.5);$('#hPlus').onclick=()=>setHeat(R.heat+0.5);
 $('#bSim').onclick=startSim;
 $('#bBle').onclick=()=>bleConnect('temp',false);
