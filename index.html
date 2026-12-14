@@ -190,6 +190,11 @@ pre.raw{white-space:pre-wrap;font-size:12px;background:#0e0a08;border-radius:10p
 .rc .t{font-weight:700}.rc .m{font-size:13px;color:var(--mute)}
 .rc .s{grid-row:1/3;grid-column:2;align-self:center;font-size:13px;color:var(--crema);text-align:right}
 .diag div{padding:6px 0;border-bottom:1px solid var(--line)}
+.ph{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+.ph img{width:100%;border-radius:12px;display:block}
+.hist{display:grid;gap:3px;margin-top:8px}.hist div{display:grid;grid-template-columns:52px minmax(0,1fr) 40px;gap:6px;align-items:center;font-size:12px;color:var(--mute)}
+.hist i{display:block;height:10px;border-radius:4px;background:var(--crema)}.hist span{text-align:right}
+@media(max-width:600px){.ph{grid-template-columns:minmax(0,1fr)}}
 .diag .ok::before{content:"● ";color:var(--ok)}.diag .warn::before{content:"● ";color:var(--warn)}.diag .bad::before{content:"● ";color:var(--bad)}
 </style>
 <main id="v-rec" class="view wrap">
@@ -252,6 +257,7 @@ pre.log{background:#0e0a08;border:1px solid var(--line);border-radius:12px;paddi
     <label>해석 위치 (바이트, 수동 방식용)<input id="s-off" type="number" inputmode="numeric"></label>
     <label>온도 채널 UUID (비우면 자동)<input id="s-chr"></label>
     <label class="full">추가 서비스 UUID (쉼표로 구분)<input id="s-extraSvc"></label>
+    <label>사진 아그트론 보정 (±)<input id="s-agOff" type="number" step="0.5" inputmode="decimal"></label>
     <label>음성 알림<select id="s-voice"><option value="1">켜기</option><option value="0">끄기</option></select></label>
     <label>진동·삑 소리<select id="s-vib"><option value="1">켜기</option><option value="0">끄기</option></select></label>
   </div>
@@ -292,7 +298,7 @@ const dayOf=s=>String(s||'').slice(0,10);
 const sameBean=(a,b)=>String(a||'').replace(/\s+/g,'').toLowerCase()===String(b||'').replace(/\s+/g,'').toLowerCase();
 
 const DEF_BEAN={name:'과테말라 SHB 안티구아',origin:'Antigua',variety:'Bourbon, Caturra, Catuai, Others',process:'washed',level:'lm',altMin:1400,altMax:1600,moisture:11.5,density:737,screen:'',grade:'SHB',agtron:'45-55',cropDate:'2026-11-05',batch:175,place:'in',amb:18,notes:'만다린, 구운 아몬드, 비스킷, 피칸, 호두, 맥아, 초콜릿'};
-const DEF_SET={preheatT:200,fcT:200,yellowT:160,lead:60,parse:'auto',bocaK:30.55,bocaB:112.6,off:0,chr:'',extraSvc:'',voice:'1',vib:'1',refId:null,refAuto:'1'};
+const DEF_SET={agOff:0,preheatT:200,fcT:200,yellowT:160,lead:60,parse:'auto',bocaK:30.55,bocaB:112.6,off:0,chr:'',extraSvc:'',voice:'1',vib:'1',refId:null,refAuto:'1'};
 let bean={...DEF_BEAN,...LS.get(K.bean,{})};
 let S={...DEF_SET,...LS.get(K.set,{})};
 let beans=LS.get(K.beans,null);if(!Array.isArray(beans)){beans=[{...DEF_BEAN,id:'b1'}];LS.set(K.beans,beans)}
@@ -324,9 +330,10 @@ function profile(b){
   charge=Math.min(205,Math.max(170,charge));
   const pre=Math.max(+S.preheatT||200,charge);
   plan.push(charge<pre?`예열 다이얼 12로 ${pre}℃까지 → 다이얼을 낮춰 ${charge}℃까지 식힌 뒤 투입`:`예열 다이얼 12로 ${charge}℃가 되면 투입`);
-  plan.push('투입 후 1차까지 다이얼 12 유지 (보카보카는 최대 화력에서도 RoR이 저절로 내려가요)');
-  if(b.process==='natural'||b.process==='honey')plan.push('1차 1분 전: 다이얼 10');
-  plan.push('1차 이후: 12 유지, RoR이 다시 오를 때만 한 단계씩 내리기');
+  plan.push('투입 후 크랙 1분 전까지 다이얼 12 유지');
+  plan.push(b.process==='natural'||b.process==='honey'?'크랙 1분 전: 다이얼 10 (내추럴·허니는 겉이 쉽게 타요)':'크랙 1분 전: 다이얼 11 (크랙 직전 RoR 반등 막기)');
+  plan.push('1차 크랙 시작: 다이얼 10 → 크랙 후 RoR 5~6 목표');
+  plan.push('크랙 후 RoR이 3 아래로 떨어지면 다이얼 11~12로 올려 멈춤 막기 (추운 날·야외)');
   plan.push('배출 알림이 오면 쿨러를 켜고 바로 배출');
   return {dtr,dev:lv.dev,drop:Math.round((+S.fcT+lv.dd)*10)/10,charge,fcWin:[510,570],dcls,notes,warn,plan,levelName:lv.name,natural:b.process==='natural'||b.process==='honey'};
 }
@@ -425,7 +432,7 @@ function phaseName(){if(!R.charged)return R.armed?'투입 대기':R.preReady?'�
 function heatAdvice(){
   const r=lastRor(),ph=phaseName();
   if(!R.charged){const tgt=+S.preheatT||200;if(R.lastT==null)return {txt:'보카보카를 연결하거나 가짜 로스터를 켜세요',lvl:'info'};if(R.armed)return {txt:'지금 생두를 투입하세요. 투입 후 다이얼 12',lvl:'go'};if(R.preReady)return {txt:`다이얼을 낮춰 ${P.charge}℃까지 식히기`,lvl:'info'};return {txt:`다이얼 12로 ${Math.max(tgt,P.charge)}℃까지 예열`,lvl:'info'}}
-  if(R.drop)return {txt:'배출 완료. 기록 탭에 자동 저장됐어요',lvl:'go'};
+  if(R.drop)return {txt:'배출 완료. 식힌 뒤 기록 탭에서 원두 사진을 올려 평가해 보세요',lvl:'go'};
   if(R.lastT>=235)return {txt:'235℃ 이상! 즉시 배출하세요',lvl:'bad'};
   if(R.cooler&&!R.fc)return {txt:'쿨러를 끄세요! 열을 빼앗고 있어요',lvl:'bad'};
   if(R.lowSince!=null&&clock()-R.chargeAt-R.lowSince>=10)return R.fc?{txt:'온도 정체. 배출을 앞당기세요',lvl:'bad'}:{txt:'온도 정체! 다이얼 12, 쿨러·바람 확인',lvl:'bad'};
@@ -433,9 +440,12 @@ function heatAdvice(){
   if(ph==='갈변'){const p=R.pred;
     if(p&&p.ror<5)return {txt:'크랙 때 힘이 부족해요. 다이얼 12 유지, 바람 차단',lvl:'warn'};
     if(P.natural&&p&&p.eta<=75&&R.heat>10)return {txt:'다이얼 10으로 내리기 (내추럴·허니)',lvl:'warn'};
+    if(p&&p.eta<=60&&R.heat>11)return {txt:'크랙 1분 전. 다이얼 11로 내리기',lvl:'warn'};
     if(r!=null&&r>14&&p&&p.eta>90)return {txt:'RoR이 높아요. 다이얼 한 단계 내리기',lvl:'warn'};
     return {txt:'다이얼 유지. 1차를 기다려요',lvl:'info'}}
-  if(r!=null&&r>9)return {txt:'RoR 과열. 다이얼 두 단계 내리기',lvl:'warn'};
+  if(r!=null&&r<3&&R.heat<11)return {txt:'RoR이 너무 낮아요. 다이얼 11~12로 올려 멈춤 막기',lvl:'warn'};
+  if(R.heat>10.5&&clock()-R.chargeAt-R.fc.t<40)return {txt:'1차 크랙! 다이얼 10으로 내리기',lvl:'warn'};
+  if(r!=null&&r>8)return {txt:'크랙 후 RoR이 높아요. 다이얼 한 단계 더 내리기',lvl:'warn'};
   return {txt:'다이얼 유지. 배출을 기다려요',lvl:'info'};
 }
 
@@ -479,7 +489,7 @@ function doCharge(auto,tAt,TAt){
   wake();updButtons();schedule();
 }
 function cancelCharge(){if(!R.charged||R.drop)return;const keep={preReady:true,armed:true,lastT:R.lastT};const src=R.src;newRoast(keep);R.src=src;LS.del(K.live);say('투입 감지를 취소했어요. 생두를 넣는 순간 투입 버튼을 누르세요');updButtons();schedule()}
-function markFc(auto){if(!R.charged||R.fc||R.drop)return;const t=auto&&R.fcCross!=null?R.fcCross:+(clock()-R.chargeAt).toFixed(1);const T=auto?S.fcT:R.lastT;R.fc={t,T,auto:!!auto};R.events.push({t,type:'fc',T:+(+T).toFixed(1),auto:!!auto});say(auto?'1차 크랙을 온도 기준으로 자동 기록했어요':`1차 크랙 ${mmss(t)}. 배출은 ${mmss(dropTarget())} 예정`);if(!auto&&Math.abs(T-S.fcT)>4)say(`이번 1차 온도는 ${Math.round(T)}도예요. 기록 탭에서 보정할 수 있어요`);saveLive();updButtons();schedule()}
+function markFc(auto){if(!R.charged||R.fc||R.drop)return;const t=auto&&R.fcCross!=null?R.fcCross:+(clock()-R.chargeAt).toFixed(1);const T=auto?S.fcT:R.lastT;R.fc={t,T,auto:!!auto};R.events.push({t,type:'fc',T:+(+T).toFixed(1),auto:!!auto});say(auto?'1차 크랙을 온도 기준으로 자동 기록했어요. 다이얼 10으로':`1차 크랙 ${mmss(t)}. 다이얼 10으로 내리세요. 배출은 ${mmss(dropTarget())} 예정`);if(!auto&&Math.abs(T-S.fcT)>4)say(`이번 1차 온도는 ${Math.round(T)}도예요. 기록 탭에서 보정할 수 있어요`);saveLive();updButtons();schedule()}
 function markSc(){if(!R.fc||R.sc||R.drop)return;R.sc={t:+(clock()-R.chargeAt).toFixed(1),T:R.lastT};ev('sc');say('2차 크랙. 오일이 나오면 화재 위험, 바로 배출하세요','bad');updButtons()}
 function buildRecord(partial){
   const sum=summarize(R.events);
@@ -837,6 +847,75 @@ $('#beanForm').addEventListener('input',e=>{const k=e.target.id.replace('b-','')
 $('#bScan').onclick=()=>{$('#scanFile').value='';$('#scanFile').click()};
 $('#scanFile').onchange=e=>scanImages([...e.target.files]);
 
+/* ---------- 원두 사진 평가 (사진 색으로 추정) ---------- */
+const LIN=new Float32Array(256).map((_,i)=>{const c=i/255;return c<=0.04045?c/12.92:Math.pow((c+0.055)/1.055,2.4)});
+const fL=t=>t>0.008856?Math.cbrt(t):7.787*t+16/116;
+function lab3(r,g,b){const x=(0.4124*r+0.3576*g+0.1805*b)/0.95047,y=0.2126*r+0.7152*g+0.0722*b,z=(0.0193*r+0.1192*g+0.9505*b)/1.08883,fx=fL(x),fy=fL(y),fz=fL(z);return [116*fy-16,500*(fx-fy),200*(fy-fz)]}
+const agOfL=L=>Math.max(15,Math.min(100,50+(L-36)*1.45+(+S.agOff||0)));
+const roastLevel=a=>a>=75?'아주 약배전':a>=65?'약배전':a>=58?'중약배전':a>=50?'중배전':a>=43?'중강배전':a>=35?'강배전':'아주 강배전';
+const TGT={l:[65,75,'약배전'],lm:[55,65,'중약배전'],m:[48,58,'중배전']};
+function otsu(vals){const h=new Float64Array(256);let n=0;for(const v of vals){h[Math.max(0,Math.min(255,Math.round(v*2.55)))]++;n++}let sum=0;for(let i=0;i<256;i++)sum+=i*h[i];let sb=0,wb=0,best=0,th=128;for(let i=0;i<256;i++){wb+=h[i];if(!wb)continue;const wf=n-wb;if(!wf)break;sb+=i*h[i];const mb=sb/wb,mf=(sum-sb)/wf,v=wb*wf*(mb-mf)*(mb-mf);if(v>best){best=v;th=i}}return th/2.55}
+const median=a=>{const s=Float32Array.from(a).sort();return s.length?s[s.length>>1]:0};
+const pct=(s,p)=>s[Math.min(s.length-1,Math.max(0,Math.round((s.length-1)*p)))];
+async function analyzeBeanPhoto(file){
+  const url=URL.createObjectURL(file);let img;
+  try{img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('사진을 열 수 없어요'));i.src=url})}finally{setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  const sc=Math.min(1,600/Math.max(img.width,img.height)),w=Math.max(1,Math.round(img.width*sc)),h=Math.max(1,Math.round(img.height*sc));
+  const cv=document.createElement('canvas');cv.width=w;cv.height=h;const c=cv.getContext('2d');c.drawImage(img,0,0,w,h);const px=c.getImageData(0,0,w,h).data,n=w*h;
+  const L=new Float32Array(n),mask=new Uint8Array(n);let Ls=[];
+  for(let i=0;i<n;i++){const k=i*4,[l]=lab3(LIN[px[k]],LIN[px[k+1]],LIN[px[k+2]]);L[i]=l;if(i%3===0)Ls.push(l)}
+  const th=otsu(Ls);Ls=null;
+  const bgR=[],bgG=[],bgB=[];let nb=0;
+  for(let i=0;i<n;i++){const k=i*4,r=LIN[px[k]],g=LIN[px[k+1]],b=LIN[px[k+2]];
+    if(L[i]>=th+5){if(i%2===0){bgR.push(r);bgG.push(g);bgB.push(b)}continue}
+    if(L[i]<th&&L[i]>8){const [,a,bb]=lab3(r,g,b);if(a>0&&bb>0&&Math.hypot(a,bb)>6){mask[i]=1;nb++}}}
+  if(nb<n*0.03)throw new Error('원두를 찾지 못했어요. 밝은 배경 위에서 원두가 잘 보이게 찍어주세요.');
+  const warn=[];const mr=median(bgR),mg=median(bgG),mbv=median(bgB),bgY=0.2126*mr+0.7152*mg+0.0722*mbv,[bgL,ba,bb2]=lab3(mr,mg,mbv);
+  const bright=bgL>=75&&Math.hypot(ba,bb2)<15&&bgR.length>n*0.08;
+  const tgtY=bright?Math.pow((90+16)/116,3):bgY;
+  const gR=mr>0?tgtY/mr:1,gG=mg>0?tgtY/mg:1,gB=mbv>0?tgtY/mbv:1;
+  if(!bright)warn.push('흰 종이 위가 아니라서 밝기 보정을 못 했어요. 흰 종이 위에서 찍으면 더 정확해요.');
+  if(nb>n*0.7)warn.push('원두가 화면을 거의 가려서 배경을 찾기 어려웠어요. 주변에 흰 바탕이 보이게 찍어주세요.');
+  const Lc=new Float32Array(n);
+  for(let i=0;i<n;i++)if(mask[i]){const k=i*4;Lc[i]=lab3(Math.min(1,LIN[px[k]]*gR),Math.min(1,LIN[px[k+1]]*gG),Math.min(1,LIN[px[k+2]]*gB))[0]}
+  const r=Math.max(4,Math.round(Math.max(w,h)/70)),W1=w+1,SL=new Float64Array(W1*(h+1)),SM=new Float64Array(W1*(h+1));
+  for(let y=0;y<h;y++){let a=0,m=0;for(let x=0;x<w;x++){const i=y*w+x;a+=mask[i]?Lc[i]:0;m+=mask[i];SL[(y+1)*W1+x+1]=SL[y*W1+x+1]+a;SM[(y+1)*W1+x+1]=SM[y*W1+x+1]+m}}
+  const box=(S0,x0,y0,x1,y1)=>S0[y1*W1+x1]-S0[y0*W1+x1]-S0[y1*W1+x0]+S0[y0*W1+x0];
+  const smv=[],smI=[],full=(2*r+1)*(2*r+1);
+  for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){const i=y*w+x;if(!mask[i])continue;const x0=Math.max(0,x-r),y0=Math.max(0,y-r),x1=Math.min(w,x+r+1),y1=Math.min(h,y+r+1),cm=box(SM,x0,y0,x1,y1);if(cm<full*0.75)continue;smv.push(box(SL,x0,y0,x1,y1)/cm);smI.push(i)}
+  if(smv.length<200)throw new Error('원두가 너무 작게 찍혔어요. 원두가 화면을 넉넉히 채우게 찍어주세요.');
+  const srt=Float32Array.from(smv).sort(),L50=pct(srt,0.5),L10=pct(srt,0.1),L90=pct(srt,0.9);
+  let light=0,dark=0;for(const v of smv){if(v>L50+6)light++;else if(v<L50-6)dark++}
+  const hist={};for(const v of smv){const a=Math.round(agOfL(v)/5)*5;hist[a]=(hist[a]||0)+1}
+  for(const k in hist)hist[k]=+(hist[k]/smv.length*100).toFixed(1);
+  // 썸네일: 밝은 콩 하늘색, 어두운 콩 빨간색 표시
+  const tw=Math.min(360,w),th2=Math.round(h*tw/w),tc=document.createElement('canvas');tc.width=w;tc.height=h;const t=tc.getContext('2d');t.drawImage(cv,0,0);
+  t.globalAlpha=0.55;smv.forEach((v,j)=>{if(v>L50+6)t.fillStyle='#4fc3ff';else if(v<L50-6)t.fillStyle='#ff3b30';else return;const i=smI[j];t.fillRect(i%w-1,(i/w|0)-1,3,3)});
+  const out=document.createElement('canvas');out.width=tw;out.height=th2;out.getContext('2d').drawImage(tc,0,0,tw,th2);
+  return {L50:+L50.toFixed(2),L10:+L10.toFixed(2),L90:+L90.toFixed(2),lightPct:+(light/smv.length*100).toFixed(1),darkPct:+(dark/smv.length*100).toFixed(1),hist,bright,warn,thumb:out.toDataURL('image/jpeg',0.6),at:nowLocal()};
+}
+function photoHtml(x){
+  const p=x.photo;if(!p)return '<p class="small">식힌 원두를 <b>흰 종이 위에 한 겹으로</b> 펼치고, 그림자 없는 밝은 곳에서 <b>플래시 없이 위에서 수직으로</b> 찍어 올리세요. 매번 같은 장소·조명에서 찍으면 기록끼리 비교하기 좋아요.</p>';
+  const a=agOfL(p.L50),a10=agOfL(p.L10),a90=agOfL(p.L90),spread=a90-a10,uni=Math.max(0,Math.min(100,Math.round(100-(spread-5)*4)));
+  const ul=spread<=8?'매우 고름':spread<=12?'고름':spread<=18?'보통':'고르지 않음';
+  const lv=(x.bean&&x.bean.level)||'lm',tg=TGT[lv]||TGT.lm,msgs=[];
+  if(a<tg[0]-1)msgs.push(['warn',`목표(${tg[2]}, 아그트론 ${tg[0]}~${tg[1]})보다 진해요. 배출을 앞당기거나 크랙 후 상승 온도(ΔT)를 줄이세요.`]);
+  else if(a>tg[1]+1)msgs.push(['warn',`목표(${tg[2]}, 아그트론 ${tg[0]}~${tg[1]})보다 연해요. 발현 시간을 조금 늘리세요.`]);
+  else msgs.push(['ok',`목표 배전도(${tg[2]}) 안에 들어왔어요.`]);
+  if(p.lightPct>8)msgs.push(['warn',`밝은 부분이 ${p.lightPct}%예요. 덜 익은 콩(퀘이커)이 섞였거나 열이 고르지 않았어요. 볶기 전 생두를 골라내고, 초반 열을 충분히 주세요.`]);
+  if(p.darkPct>8)msgs.push(['warn',`어두운 부분이 ${p.darkPct}%예요. 겉이 탔거나 얼룩졌을 수 있어요. 투입 온도가 너무 높지 않았는지 보세요.`]);
+  if(p.lightPct<=8&&p.darkPct<=8)msgs.push(['ok','눈에 띄게 튀는 콩이 적어요.']);
+  for(const w of p.warn||[])msgs.push(['warn',w]);
+  const hk=Object.keys(p.hist||{}).map(Number).sort((m,n)=>n-m),hm=Math.max(1,...hk.map(k=>p.hist[k]));
+  return `<div class="ph"><div><img src="${esc(p.thumb)}" alt="분석한 원두 사진. 하늘색은 밝은 부분, 빨간색은 어두운 부분"><p class="small">하늘색 = 평균보다 밝은 부분, 빨간색 = 어두운 부분 · ${esc(p.at)}</p></div>
+  <div><div class="kv"><div><b>아그트론 (추정)</b><span class="num">${a.toFixed(0)}</span></div><div><b>배전도</b><span style="font-size:18px">${roastLevel(a)}</span></div>
+  <div><b>균일도</b><span class="num">${uni}점</span><small class="small" style="display:block">${ul} · 편차 ${spread.toFixed(0)}</small></div><div><b>밝은 / 어두운</b><span class="num" style="font-size:18px">${p.lightPct}% / ${p.darkPct}%</span></div></div>
+  <div class="hist">${hk.map(k=>`<div><span style="text-align:left">${k}</span><i style="width:${p.hist[k]/hm*100}%"></i><span>${p.hist[k]}%</span></div>`).join('')}</div></div></div>
+  <div class="diag" style="margin-top:8px">${msgs.map(m=>`<div class="${m[0]}">${esc(m[1])}</div>`).join('')}</div>
+  <p class="small">사진 색으로 추정한 값이라 ±5 정도 차이가 날 수 있어요. 같은 장소·조명에서 찍으면 기록끼리 비교하기에는 충분해요.</p>
+  <div class="form" style="margin-top:6px"><label>실제 아그트론을 안다면 (측정기·카페 측정)<input id="phTrue" type="number" inputmode="numeric" placeholder="예: 52"></label><label>&nbsp;<button id="phCal" type="button">이 값으로 보정</button></label></div>`;
+}
+
 /* ---------- 기록 화면 ---------- */
 let openId=null;
 function recCsv(x){
@@ -869,6 +948,8 @@ function renderRecs(){
   <div><b>TP</b><span class="num">${s.tp?Math.round(s.tp.T)+'℃ '+mmss(s.tp.t):'--'}</span></div><div><b>1차</b><span class="num">${s.fc?f1(s.fc.T)+'℃ '+mmss(s.fc.t):'--'}</span></div>
   <div><b>발현</b><span class="num">${mmss(s.dev)}</span></div><div><b>DTR</b><span class="num">${s.dtr!=null?s.dtr.toFixed(1)+'%':'--'}</span></div></div>
   <h3>자동 진단</h3><div class="diag">${dg.map(d=>`<div class="${d[0]}">${esc(d[1])}</div>`).join('')}</div>
+  <h3>원두 사진 평가</h3><div id="phBox">${photoHtml(x)}</div>
+  <div class="btns"><button id="rPhoto" class="primary">📷 원두 사진${x.photo?' 다시':'으로'} 평가</button></div><input type="file" id="rPhotoFile" accept="image/*" hidden><div class="small" id="phMsg"></div>
   <h3>맛 기록</h3><div class="form"><label class="full">맛<input id="nTaste" value="${esc(x.notes&&x.notes.taste)}"></label><label>원두 색·아그트론<input id="nColor" value="${esc(x.notes&&x.notes.color)}"></label><label>평점 (1~5)<input id="nRate" type="number" min="1" max="5" value="${esc(x.notes&&x.notes.rating)}"></label></div>
   <div class="btns"><button id="rRef">${S.refId===x.id?'기준 곡선 해제':'기준 곡선으로 고정'}</button>${s.fc&&!s.fc.auto&&!x.approx?`<button id="rCal">1차 ${f1(s.fc.T)}℃로 보정</button>`:''}<button id="rCsv">CSV 저장</button><button id="rCopy">기록 복사</button><button id="rDel" class="danger">삭제</button><button id="rClose">닫기</button></div><div class="small" id="rMsg"></div></div>`;
   requestAnimationFrame(()=>drawChart($('#rcv'),{samples:x.samples,events:x.events,prof:x.prof,fcT:s.fc?s.fc.T:null,tpT:s.tp?s.tp.t:60}));
@@ -877,6 +958,11 @@ function renderRecs(){
   if($('#rCal'))$('#rCal').onclick=()=>{S.fcT=+(+s.fc.T).toFixed(1);S.calMod=Date.now();LS.set(K.set,S);syncSoon();fillSet();renderProfile();$('#rMsg').textContent=`1차 기준 온도를 ${S.fcT}℃로 바꿨어요.`};
   $('#rCsv').onclick=()=>{const ok=download(`로스트내비_${dayOf(x.date).replace(/-/g,'')}_${safeName(x.bean&&x.bean.name)}.csv`,recCsv(x),'text/csv;charset=utf-8');$('#rMsg').textContent=ok?'다운로드 폴더에 저장했어요. 로스팅 코파일럿·일지에서 불러올 수 있어요.':'이 화면에선 파일 저장이 막혀 있어요. 기록 복사를 써주세요.'};
   $('#rCopy').onclick=()=>copy(JSON.stringify(x),'#rMsg');
+  $('#rPhoto').onclick=()=>{$('#rPhotoFile').value='';$('#rPhotoFile').click()};
+  $('#rPhotoFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#phMsg').textContent='사진 분석 중…';
+    try{const res=await analyzeBeanPhoto(f);x.photo=res;if(!x.notes)x.notes={};const a=Math.round(agOfL(res.L50));if(!x.notes.color||/사진 추정/.test(x.notes.color))x.notes.color=`아그트론 약 ${a} (사진 추정) · ${roastLevel(a)}`;x.mod=Date.now();saveRecs();renderRecs();$('#phMsg').textContent='분석 결과를 기록에 저장했어요.'}
+    catch(err){$('#phMsg').textContent='분석 실패: '+(err&&err.message||err)}};
+  const cal=$('#phCal');if(cal)cal.onclick=()=>{const v=num($('#phTrue').value);if(v==null||!x.photo)return;S.agOff=Math.round((v-(50+(x.photo.L50-36)*1.45))*2)/2;S.calMod=Date.now();LS.set(K.set,S);fillSet();syncSoon();renderRecs()};
   $('#rDel').onclick=()=>ask('이 기록을 삭제할까요? 동기화된 다른 기기에서도 지워져요.',()=>{recs=recs.filter(r=>r.id!==x.id);addTomb(x.id);if(S.refId===x.id){S.refId=null;LS.set(K.set,S)}openId=null;saveRecs();renderRecs();renderProfile()});
   $('#rClose').onclick=()=>{openId=null;renderRecs()};
 }
@@ -992,7 +1078,7 @@ $('#bResume').onclick=()=>{const lv=LS.get(K.live,null);if(!lv)return;$('#resume
   say('기록을 이어갑니다. 보카보카 연결을 눌러주세요','warn');$$('.tabs button')[0].click();setPill();schedule()};
 
 /* ---------- 설정 ---------- */
-const SF=['preheatT','fcT','yellowT','lead','refAuto','parse','bocaK','bocaB','off','chr','extraSvc','voice','vib'];
+const SF=['agOff','preheatT','fcT','yellowT','lead','refAuto','parse','bocaK','bocaB','off','chr','extraSvc','voice','vib'];
 function fillSet(){SF.forEach(k=>{$('#s-'+k).value=S[k]??''})}
 $('#v-set').addEventListener('input',e=>{const k=e.target.id.replace('s-','');if(!SF.includes(k))return;const v=e.target.value;S[k]=e.target.type==='number'?(v===''?DEF_SET[k]:+v):v;if(['fcT','preheatT','yellowT'].includes(k)){S.calMod=Date.now();syncSoon()}LS.set(K.set,S);if(['fcT','preheatT','refAuto'].includes(k))renderProfile();if(k==='parse'||k==='off')ble.dec={}});
 $('#bTestVoice').onclick=()=>speak('음성 알림 시험입니다. 1차 크랙 약 1분 전.','warn');
@@ -1021,7 +1107,7 @@ setInterval(()=>{if(R.charged&&!R.drop)schedule();else if(R.charged&&R.autoCharg
 fillBean();fillSet();renderProfile();renderLib();renderRecs();updButtons();setPill();checkLive();setSync();
 if(SY.token||SY.viewId)syncNow(false);
 if(!navigator.bluetooth)bleUnavailable();
-window.__rn={parseBeanText,bocaTemp,recCsv,recFromCsv,mergeIn,get R(){return R},get recs(){return recs},get SY(){return SY},get S(){return S}};
+window.__rn={analyzeBeanPhoto,agOfL,parseBeanText,bocaTemp,recCsv,recFromCsv,mergeIn,get R(){return R},get recs(){return recs},get SY(){return SY},get S(){return S}};
 }
 </script>
 </body>
