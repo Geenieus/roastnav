@@ -89,6 +89,18 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 @media(max-width:600px){.gauges{grid-template-columns:repeat(2,minmax(0,1fr))}.ctl button{font-size:15px}}
 </style>
 <style>
+.devp{margin:10px 0;padding:12px 14px;border-radius:16px;background:#1d140d;border:2px solid #8a5a2c}
+.devp.ok{border-color:var(--ok);background:#13261a}.devp.over{border-color:var(--bad);background:#2e1412}
+.dv-top{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.dv-top b{display:block;font-size:13px;color:var(--mute);font-weight:400}
+#dvDtr{font-size:clamp(48px,15vw,78px);font-weight:700;line-height:1;color:var(--crema)}
+.devp.ok #dvDtr{color:var(--ok)}.devp.over #dvDtr{color:#ff8a80}
+.dv-side{text-align:right}.dv-side small{display:block;font-size:13px;color:var(--mute)}.dv-side strong{display:block;font-size:clamp(28px,8vw,40px);line-height:1.1}
+.dv-bar{position:relative;height:14px;border-radius:8px;background:#3a2e25;margin:10px 0 8px;overflow:visible}
+.dv-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:8px;background:var(--crema);width:0;transition:width .4s}
+.devp.ok .dv-bar i{background:var(--ok)}.devp.over .dv-bar i{background:var(--bad)}
+.dv-bar em{position:absolute;top:-5px;bottom:-5px;width:3px;margin-left:-1px;background:#fff;border-radius:2px}
+.dv-row{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute);flex-wrap:wrap}.dv-row b{color:var(--ink);font-size:17px}
 .setup{margin-bottom:12px;border-color:#5a4636}
 .setup h2{margin:0 0 10px;font-size:20px}
 .chips{display:flex;gap:8px;margin-top:8px}.chips button{flex:1;min-height:40px}.chips button.on{background:#5a3a1c;border-color:#c08a50;font-weight:700}
@@ -114,6 +126,11 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
     <div class="g" id="gT"><b>온도 ℃</b><span class="num" id="oT">--</span><small id="oTsub">&nbsp;</small></div>
     <div class="g" id="gR"><b>RoR ℃/분</b><span class="num" id="oR">--</span><small id="oRsub">&nbsp;</small></div>
     <div class="g" id="gD"><b>DTR · 발현</b><span class="num" id="oD">--</span><small id="oDsub">&nbsp;</small></div>
+  </div>
+  <div class="devp" id="devPanel" hidden>
+    <div class="dv-top"><div><b>실시간 DTR</b><span class="num" id="dvDtr">0.0%</span></div><div class="dv-side"><small id="dvTgt">목표 17%</small><strong class="num" id="dvLeft">--</strong><small id="dvLeftL">배출까지</small></div></div>
+    <div class="dv-bar"><i id="dvFill"></i><em id="dvMark"></em></div>
+    <div class="dv-row"><span>발현 <b class="num" id="dvDev">0:00</b></span><span>ΔT <b class="num" id="dvDT">+0.0℃</b></span><span>배출 목표 <b class="num" id="dvDrop">--</b></span></div>
   </div>
   <div id="advice" class="advice">생두 탭에서 정보를 확인하고, 보카보카를 연결하거나 가짜 로스터를 켜세요.<small>예열, 투입, 기록 저장은 자동으로 해요.</small></div>
   <div class="fig"><canvas id="cv"></canvas></div>
@@ -736,6 +753,14 @@ function render(){
   if(!R.charged&&R.lastT!=null)sub=`현재 ${f1(R.lastT)}℃ · 투입은 온도가 뚝 떨어지면 자동으로 감지해요`;
   if(R.flash&&now<R.flash.until&&R.flash.lvl!=='info'){main=R.flash.text;lvl=R.flash.lvl;sub=h.txt}
   const a=$('#advice');a.className='advice '+lvl;a.innerHTML=esc(main)+(sub?`<small>${esc(sub)}</small>`:'');
+  {const dp=$('#devPanel');if(!R.fc){dp.hidden=true}else{dp.hidden=false;
+    const end=R.drop?R.drop.t:t,dev=Math.max(0,end-R.fc.t),dtr=end>0?dev/end*100:0,dt=dropTarget(),tg=+((dt-R.fc.t)/dt*100).toFixed(1),dT=dropTemp(),rise=(R.drop?R.drop.T:R.lastT)-R.fc.T;
+    $('#dvDtr').textContent=dtr.toFixed(1)+'%';$('#dvTgt').textContent=Math.abs(tg-P.dtr)>0.3?`목표 DTR ${tg}% (발현 ${mmss(dt-R.fc.t)} 기준)`:`목표 DTR ${tg}%`;
+    const left=dt-end;
+    if(R.drop){$('#dvLeftL').textContent='배출 완료';$('#dvLeft').textContent=mmss(end)}else{$('#dvLeftL').textContent=left>0?'배출까지':'배출 시점 지남';$('#dvLeft').textContent=left>0?mmss(left):'+'+mmss(-left)}
+    const mx=Math.max(tg*1.4,dtr+1);$('#dvFill').style.width=Math.min(100,dtr/mx*100)+'%';$('#dvMark').style.left=(tg/mx*100)+'%';
+    $('#dvDev').textContent=mmss(dev);$('#dvDT').textContent=(rise>=0?'+':'')+rise.toFixed(1)+'℃';$('#dvDrop').textContent=`${mmss(dt)} · ${dT}℃`;
+    const st=dtr>=tg+1.5||(!R.drop&&R.lastT!=null&&R.lastT>=dT+3)?'over':dtr>=tg-0.5||(!R.drop&&R.lastT!=null&&R.lastT>=dT)?'ok':'';dp.className='devp '+st}}
   const end=R.drop?R.drop.t:t||0,fc=R.fc?R.fc.t:null;
   const segs=!R.charged||!end?[]:[['건조',R.dry?R.dry.t:end,'#d9b77a'],['갈변',R.dry?(fc??end)-R.dry.t:0,'#b9774a'],['발현',fc!=null?end-fc:0,'#7a4a2c']];
   $('#phase').innerHTML=segs.filter(s=>s[1]>0).map(s=>`<div style="width:${s[1]/end*100}%;background:${s[2]}">${s[0]} ${Math.round(s[1]/end*100)}%</div>`).join('');
