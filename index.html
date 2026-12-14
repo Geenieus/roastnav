@@ -100,6 +100,7 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 .dv-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:8px;background:var(--crema);width:0;transition:width .4s}
 .devp.ok .dv-bar i{background:var(--ok)}.devp.over .dv-bar i{background:var(--bad)}
 .dv-bar em{position:absolute;top:-5px;bottom:-5px;width:3px;margin-left:-1px;background:#fff;border-radius:2px}
+.dv-w{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:4px 0 10px}.dv-w label{display:grid;gap:4px;font-size:13px;color:var(--mute)}.dv-w span{grid-column:1/-1;font-size:15px;color:var(--ink)}
 .dv-row{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute);flex-wrap:wrap}.dv-row b{color:var(--ink);font-size:17px}
 .setup{margin-bottom:12px;border-color:#5a4636}
 .setup h2{margin:0 0 10px;font-size:20px}
@@ -130,6 +131,7 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
   <div class="devp" id="devPanel" hidden>
     <div class="dv-top"><div><b>실시간 DTR</b><span class="num" id="dvDtr">0.0%</span></div><div class="dv-side"><small id="dvTgt">목표 17%</small><strong class="num" id="dvLeft">--</strong><small id="dvLeftL">배출까지</small></div></div>
     <div class="dv-bar"><i id="dvFill"></i><em id="dvMark"></em></div>
+    <div class="dv-w" id="dvW" hidden><label>볶은 원두 무게 (g)<input id="dvG" type="number" inputmode="decimal" step="0.1" placeholder="식힌 뒤 저울로"></label><button id="dvGSave" class="primary">저장</button><span id="dvLoss" class="num"></span></div>
     <div class="dv-row"><span>발현 <b class="num" id="dvDev">0:00</b></span><span>ΔT <b class="num" id="dvDT">+0.0℃</b></span><span>배출 목표 <b class="num" id="dvDrop">--</b></span></div>
   </div>
   <div id="advice" class="advice">생두 탭에서 정보를 확인하고, 보카보카를 연결하거나 가짜 로스터를 켜세요.<small>예열, 투입, 기록 저장은 자동으로 해요.</small></div>
@@ -380,6 +382,13 @@ let P=profile(bean);
 /* ---------- 기록 공통 ---------- */
 function rorSeries(sm){let e=null;return sm.map((s,i)=>{let sx=0,sy=0,sxx=0,sxy=0,c=0;for(let j=i;j>=0;j--){const q=sm[j];if(s.t-q.t>30)break;sx+=q.t;sy+=q.T;sxx+=q.t*q.t;sxy+=q.t*q.T;c++}const d=c*sxx-sx*sx;const v=c>=3&&d?(c*sxy-sx*sy)/d*60:null;if(v!=null)e=e==null?v:e+0.3*(v-e);return {...s,r:v==null?null:e}})}
 function coarseRor(pts){return pts.map((p,i)=>{if(!i)return [p.t,p.T,null];const q=pts[i-1],dt=p.t-q.t;return [p.t,p.T,dt>0?+((p.T-q.T)/(dt/60)).toFixed(2):null]})}
+const lossOf=x=>{const g=+(x&&x.bean&&x.bean.batch),r=+(x&&x.roastedG);return g>0&&r>0&&r<g?(g-r)/g*100:null};
+const lossLevel=l=>l<11?'아주 약배전':l<13?'약배전':l<15?'중약배전':l<17?'중배전':l<19?'중강배전':'강배전';
+const TGTL={l:[11,13,'약배전'],lm:[13,15,'중약배전'],m:[15,17,'중배전']};
+function lossMsg(x){const l=lossOf(x);if(l==null)return null;const t=TGTL[(x.bean&&x.bean.level)||'lm']||TGTL.lm;
+  if(l<t[0])return ['warn',`감소율 ${l.toFixed(1)}%로 목표(${t[2]} ${t[0]}~${t[1]}%)보다 적어요. 덜 볶였을 수 있어요.`];
+  if(l>t[1])return ['warn',`감소율 ${l.toFixed(1)}%로 목표(${t[2]} ${t[0]}~${t[1]}%)보다 많아요. 진하게 볶였어요.`];
+  return ['ok',`감소율 ${l.toFixed(1)}%로 목표(${t[2]}) 범위예요.`]}
 function summarize(ev){const g=t=>ev.find(e=>e.type===t);const o={charge:g('charge'),tp:g('tp'),dry:g('dry'),fc:g('fc'),sc:g('sc'),drop:g('drop')};if(o.fc&&o.drop){o.dev=o.drop.t-o.fc.t;o.dtr=o.dev/o.drop.t*100}o.total=o.drop?o.drop.t:null;return o}
 function seedRecord(){
   const kp=[[0,143],[30,128],[60,120],[100,117],[150,119],[180,122],[240,131],[300,141],[360,152],[420,163],[480,175],[540,187],[600,198],[620,203],[690,203],[720,201],[780,196]];
@@ -760,6 +769,7 @@ function render(){
     if(R.drop){$('#dvLeftL').textContent='배출 완료';$('#dvLeft').textContent=mmss(end)}else{$('#dvLeftL').textContent=left>0?'배출까지':'배출 시점 지남';$('#dvLeft').textContent=left>0?mmss(left):'+'+mmss(-left)}
     const mx=Math.max(tg*1.4,dtr+1);$('#dvFill').style.width=Math.min(100,dtr/mx*100)+'%';$('#dvMark').style.left=(tg/mx*100)+'%';
     $('#dvDev').textContent=mmss(dev);$('#dvDT').textContent=(rise>=0?'+':'')+rise.toFixed(1)+'℃';$('#dvDrop').textContent=`${mmss(dt)} · ${dT}℃`;
+    $('#dvW').hidden=!R.drop;
     const st=dtr>=tg+1.5||(!R.drop&&R.lastT!=null&&R.lastT>=dT+3)?'over':dtr>=tg-0.5||(!R.drop&&R.lastT!=null&&R.lastT>=dT)?'ok':'';dp.className='devp '+st}}
   const end=R.drop?R.drop.t:t||0,fc=R.fc?R.fc.t:null;
   const segs=!R.charged||!end?[]:[['건조',R.dry?R.dry.t:end,'#d9b77a'],['갈변',R.dry?(fc??end)-R.dry.t:0,'#b9774a'],['발현',fc!=null?end-fc:0,'#7a4a2c']];
@@ -894,6 +904,8 @@ function renderProfile(){
   renderSetup();
   schedule();
 }
+$('#dvGSave').onclick=()=>{const v=num($('#dvG').value);const x=recs.find(r=>r.id===R.id);if(!x){$('#dvLoss').textContent='기록을 찾지 못했어요.';return}if(v==null||v<=0){$('#dvLoss').textContent='무게를 넣어주세요.';return}
+  x.roastedG=v;x.mod=Date.now();saveRecs();renderRecs();const l=lossOf(x);$('#dvLoss').textContent=l==null?'투입량(g)이 기록에 없어요. 기록 탭에서 넣어주세요.':`감소율 ${l.toFixed(1)}% · ${lossLevel(l)} 수준. 기록에 저장했어요.`};
 function renderSetup(){
   const box=$('#setupCard');if(!box)return;box.hidden=!!R.charged;if(R.charged)return;
   const sel=$('#su-bean');if(document.activeElement!==sel){const inLib=beans.some(b=>sameBean(b.name,bean.name));
@@ -1031,6 +1043,7 @@ function recCsv(x){
   const pm={washed:'워시드 (Washed)',natural:'내추럴 (Natural)',honey:'허니 (Honey)',anaerobic:'무산소 (Anaerobic)'};
   let csv='﻿# BOKA_COPILOT_CSV,v1\n# 앱,로스트 내비\n';
   csv+=`# 로스팅일자,${q(dayOf(x.date))}\n# 생두명,${q(x.bean&&x.bean.name)}\n# 투입량g,${q(x.bean&&x.bean.batch)}\n# 가공방식,${q(x.bean&&(pm[x.bean.process]||x.bean.process))}\n# 배치메모,${q(x.notes&&x.notes.taste)}\n# 예열목표,${q(S.preheatT)}\n# 투입목표,${q(x.prof&&x.prof.charge)}\n# 투입온도,${q(s.charge&&s.charge.T)}\n`;
+  csv+=`# 배출무게g,${q(x.roastedG??'')}\n# 감소율,${q(lossOf(x)!=null?lossOf(x).toFixed(1):'')}\n`;
   csv+=em('TP',s.tp)+em('1차시작',s.fc)+em('1차종료',null)+em('2차시작',s.sc)+em('2차종료',null)+em('배출',s.drop)+'# 기준배치,\n';
   csv+='sec,time,bt,ror,dial,event\n';
   const heats=(x.events||[]).filter(e=>e.type==='heat').sort((a,b)=>a.t-b.t);const evn={charge:'투입',tp:'TP',fc:'1차시작',sc:'2차시작',drop:'배출',cool:'쿨러'};
@@ -1043,10 +1056,10 @@ function recCsv(x){
 function download(name,text,type){try{const blob=new Blob([text],{type}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);return true}catch(e){return false}}
 const safeName=s=>String(s||'로스팅').replace(/[\\/:*?"<>|,\s]+/g,'_').slice(0,30);
 function renderRecs(){
-  $('#recList').innerHTML=recs.length?recs.map(x=>{const s=x.sum||{};return `<button class="rc" data-id="${esc(x.id)}"><span class="t">${esc(x.bean&&x.bean.name||'생두')}</span><span class="s num">${s.fc?'1차 '+mmss(s.fc.t):''}<br>${s.dtr!=null?'DTR '+s.dtr.toFixed(1)+'%':''}</span><span class="m">${esc(x.date)} · ${esc(x.bean&&x.bean.batch||'')}g${x.sim?' · 가짜 로스터':''}${x.approx?' · 근사값':''}${x.interrupted?' · 중단된 기록':''}${x.imported?' · '+esc(x.imported):''}${x.notes&&x.notes.rating?' · ★'+esc(x.notes.rating):''}</span></button>`}).join(''):'<p class="small">아직 기록이 없어요.</p>';
+  $('#recList').innerHTML=recs.length?recs.map(x=>{const s=x.sum||{};return `<button class="rc" data-id="${esc(x.id)}"><span class="t">${esc(x.bean&&x.bean.name||'생두')}</span><span class="s num">${s.fc?'1차 '+mmss(s.fc.t):''}<br>${s.dtr!=null?'DTR '+s.dtr.toFixed(1)+'%':''}</span><span class="m">${esc(x.date)} · ${esc(x.bean&&x.bean.batch||'')}g${x.sim?' · 가짜 로스터':''}${x.approx?' · 근사값':''}${x.interrupted?' · 중단된 기록':''}${x.imported?' · '+esc(x.imported):''}${lossOf(x)!=null?' · 감소 '+lossOf(x).toFixed(1)+'%':''}${x.notes&&x.notes.rating?' · ★'+esc(x.notes.rating):''}</span></button>`}).join(''):'<p class="small">아직 기록이 없어요.</p>';
   const x=recs.find(r=>r.id===openId);const box=$('#recDetail');
   if(!x){box.innerHTML='';return}
-  const s=x.sum=summarize(x.events||[]),dg=diagnose(x.samples,x.events,s,x.prof||P);
+  const s=x.sum=summarize(x.events||[]),dg=diagnose(x.samples,x.events,s,x.prof||P);{const lm=lossMsg(x);if(lm)dg.push(lm)}
   const xb=x.bean||{},PN={washed:'워시드',natural:'내추럴',honey:'허니',anaerobic:'무산소·인퓨즈드',other:'기타'},LN={l:'약배전',lm:'중약배전',m:'중배전'};
   const opt=(o,v)=>Object.entries(o).map(([k,t])=>`<option value="${k}"${k===v?' selected':''}>${t}</option>`).join('');
   box.innerHTML=`<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">${esc(xb.name)} · ${esc(x.date)}</h3>
@@ -1074,10 +1087,15 @@ function renderRecs(){
   <h3>자동 진단</h3><div class="diag">${dg.map(d=>`<div class="${d[0]}">${esc(d[1])}</div>`).join('')}</div>
   <h3>원두 사진 평가</h3><div id="phBox">${photoHtml(x)}</div>
   <div class="btns"><button id="rPhoto" class="primary">📷 원두 사진${x.photo?' 다시':'으로'} 평가</button></div><input type="file" id="rPhotoFile" accept="image/*" hidden><div class="small" id="phMsg"></div>
+  <h3>무게 감소율</h3>
+  <div class="form"><label>투입량 (생두, g)<input id="wGreen" type="number" inputmode="decimal" value="${esc(x.bean&&x.bean.batch)}"></label><label>볶은 원두 무게 (g)<input id="wRoast" type="number" inputmode="decimal" step="0.1" value="${esc(x.roastedG??'')}" placeholder="식힌 뒤 저울로"></label></div>
+  <div id="wOut" style="margin-top:8px">${(()=>{const l=lossOf(x);if(l==null)return '<p class="small" style="margin:0">식힌 원두를 저울에 달아 무게를 넣으면 감소율이 계산돼요. 필터용 기준: 약배전 11~13%, 중약배전 13~15%, 중배전 15~17%.</p>';const m=lossMsg(x);return `<div class="kv"><div><b>감소율</b><span class="num">${l.toFixed(1)}%</span></div><div><b>감소율로 본 배전도</b><span style="font-size:18px">${lossLevel(l)}</span></div></div><div class="diag" style="margin-top:6px"><div class="${m[0]}">${esc(m[1])}</div></div><p class="small" style="margin:4px 0 0">줄어든 무게 ${(x.bean.batch-x.roastedG).toFixed(1)}g (수분·은피·가스). 보카보카처럼 은피가 드럼에 남는 기계는 실제보다 1%쯤 높게 나올 수 있어요.</p>`})()}</div>
   <h3>맛 기록</h3><div class="form"><label class="full">맛<input id="nTaste" value="${esc(x.notes&&x.notes.taste)}"></label><label>원두 색·아그트론<input id="nColor" value="${esc(x.notes&&x.notes.color)}"></label><label>평점 (1~5)<input id="nRate" type="number" min="1" max="5" value="${esc(x.notes&&x.notes.rating)}"></label></div>
   <div class="btns"><button id="rRef">${S.refId===x.id?'기준 곡선 해제':'기준 곡선으로 고정'}</button>${s.fc&&!s.fc.auto&&!x.approx?`<button id="rCal">1차 ${f1(s.fc.T)}℃로 보정</button>`:''}<button id="rCsv">CSV 저장</button><button id="rCopy">기록 복사</button><button id="rDel" class="danger">삭제</button><button id="rClose">닫기</button></div><div class="small" id="rMsg"></div></div>`;
   requestAnimationFrame(()=>drawChart($('#rcv'),{samples:x.samples,events:x.events,prof:x.prof,fcT:s.fc?s.fc.T:null,tpT:s.tp?s.tp.t:60}));
   const upd=()=>{x.notes={taste:$('#nTaste').value,color:$('#nColor').value,rating:$('#nRate').value};x.mod=Date.now();saveRecs()};['#nTaste','#nColor','#nRate'].forEach(q=>$(q).addEventListener('change',()=>{upd();renderRecs()}));
+  const wUpd=()=>{const g=$('#wGreen').value,r=$('#wRoast').value;x.bean={...(x.bean||{}),batch:g===''?'':+g};x.roastedG=r===''?null:+r;x.mod=Date.now();saveRecs();renderRecs()};
+  $('#wGreen').addEventListener('change',wUpd);$('#wRoast').addEventListener('change',wUpd);
   $('#rRef').onclick=()=>{S.refId=S.refId===x.id?null:x.id;LS.set(K.set,S);renderRecs();renderProfile()};
   if($('#rCal'))$('#rCal').onclick=()=>{S.fcT=+(+s.fc.T).toFixed(1);S.calMod=Date.now();LS.set(K.set,S);syncSoon();fillSet();renderProfile();$('#rMsg').textContent=`1차 기준 온도를 ${S.fcT}℃로 바꿨어요.`};
   $('#rCsv').onclick=()=>{const ok=download(`로스트내비_${dayOf(x.date).replace(/-/g,'')}_${safeName(x.bean&&x.bean.name)}.csv`,recCsv(x),'text/csv;charset=utf-8');$('#rMsg').textContent=ok?'다운로드 폴더에 저장했어요. 로스팅 코파일럿·일지에서 불러올 수 있어요.':'이 화면에선 파일 저장이 막혀 있어요. 기록 복사를 써주세요.'};
