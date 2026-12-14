@@ -187,7 +187,8 @@ pre.raw{white-space:pre-wrap;font-size:12px;background:#0e0a08;border-radius:10p
 </style>
 <main id="v-rec" class="view wrap">
   <h2>로스팅 기록</h2>
-  <p class="small" style="margin-top:-6px">로스팅 중에는 몇 초마다, 배출하면 바로 자동 저장돼요. 이 폰의 크롬에 보관되니 가끔 백업 파일도 받아두세요.</p>
+  <p class="small" style="margin-top:-6px">로스팅 중에는 몇 초마다, 배출하면 바로 자동 저장돼요. 동기화를 켜면 PC와 카톡에서도 보여요 (설정 탭).</p>
+  <div class="btns" style="margin:0 0 12px;align-items:center"><span class="small" id="syncLine" style="flex:3 1 200px"></span><button id="bSyncNow2" style="flex:1 1 120px">지금 동기화</button></div>
   <div id="recDetail"></div>
   <div class="rlist" id="recList"></div>
   <h3>가져오기 · 백업</h3>
@@ -224,6 +225,14 @@ pre.log{background:#0e0a08;border:1px solid var(--line);border-radius:12px;paddi
 
 <main id="v-set" class="view wrap">
   <h2>설정</h2>
+  <div class="card" id="syncCard" style="margin-bottom:14px">
+    <h3 style="margin-top:0">기기 간 동기화 (GitHub)</h3>
+    <p class="small" id="syncState">꺼져 있어요.</p>
+    <div class="form"><label class="full">GitHub 토큰 (gist 권한)<input id="syncToken" type="password" autocomplete="off" placeholder="ghp_ 로 시작하는 값"></label></div>
+    <div class="btns"><button id="bSyncOn" class="primary">연결</button><button id="bSyncNow">지금 동기화</button><button id="bViewLink">보기 전용 링크 복사</button><button id="bSyncOff" class="danger">연결 해제</button></div>
+    <p class="small">토큰 만들기: GitHub에 로그인한 크롬에서 <a href="https://github.com/settings/tokens/new?scopes=gist&amp;description=roastnav" target="_blank" rel="noopener" style="color:var(--crema)">이 링크</a>를 열고, Expiration(유효기간)을 고른 뒤 맨 아래 <b>Generate token</b>을 누르세요. 나온 값을 복사해 위 칸에 붙여넣고 <b>연결</b>을 누르면 돼요. 토큰은 이 브라우저에만 저장되고 백업 파일에는 들어가지 않아요.</p>
+    <p class="small"><b>보기 전용 링크</b>는 토큰 없이 기록만 보는 주소예요. PC나 카톡에서 열면 폰에서 올린 기록이 보여요. 링크를 가진 사람은 기록을 볼 수 있으니 필요한 사람에게만 보내세요.</p>
+  </div>
   <div class="card form">
     <label>예열 목표 (℃)<input id="s-preheatT" type="number" inputmode="numeric"></label>
     <label>내 기계 1차 크랙 온도 (℃)<input id="s-fcT" type="number" step="0.5" inputmode="decimal"></label>
@@ -303,8 +312,10 @@ function profile(b){
   if(batch>175)warn.push(`투입량 ${batch}g은 500W 기계엔 많아요. 175g 이하를 권해요.`);
   warn.push('쿨러는 배출 직전에만 켜세요. 1차 전에 켜면 온도가 멈춰요.');
   warn.push('선풍기 바람이 기계에 닿지 않게 하세요.');
+  const lr=lastBeanRoast(b);
+  if(lr&&lr.sum&&lr.sum.fc){const ft=lr.sum.fc.t;if(ft>600){charge+=10;notes.unshift(`지난 기록에서 1차가 ${mmss(ft)}로 늦었어요. 투입 온도를 10℃ 올렸어요.`)}else if(ft>585){charge+=5;notes.unshift(`지난 기록에서 1차가 ${mmss(ft)}로 조금 늦었어요. 투입 온도를 5℃ 올렸어요.`)}else if(ft<495){charge-=5;notes.unshift(`지난 기록에서 1차가 ${mmss(ft)}로 빨랐어요. 투입 온도를 5℃ 낮췄어요.`)}}
   charge=Math.min(205,Math.max(170,charge));
-  const pre=+S.preheatT||200;
+  const pre=Math.max(+S.preheatT||200,charge);
   plan.push(charge<pre?`예열 다이얼 12로 ${pre}℃까지 → 다이얼을 낮춰 ${charge}℃까지 식힌 뒤 투입`:`예열 다이얼 12로 ${charge}℃가 되면 투입`);
   plan.push('투입 후 1차까지 다이얼 12 유지 (보카보카는 최대 화력에서도 RoR이 저절로 내려가요)');
   if(b.process==='natural'||b.process==='honey')plan.push('1차 1분 전: 다이얼 10');
@@ -312,6 +323,7 @@ function profile(b){
   plan.push('배출 알림이 오면 쿨러를 켜고 바로 배출');
   return {dtr,dev:lv.dev,drop:Math.round((+S.fcT+lv.dd)*10)/10,charge,fcWin:[510,570],dcls,notes,warn,plan,levelName:lv.name,natural:b.process==='natural'||b.process==='honey'};
 }
+function lastBeanRoast(b){try{return recs.find(r=>!r.sim&&!r.approx&&!r.interrupted&&r.bean&&sameBean(r.bean.name,b.name)&&r.sum&&r.sum.fc)||null}catch(e){return null}}
 let P=profile(bean);
 
 /* ---------- 기록 공통 ---------- */
@@ -335,12 +347,13 @@ function diagnose(sm,ev,sum,prof){
   if(fc&&drop){const dev=drop.t-fc.t,dtr=dev/drop.t*100,[a,b]=prof&&prof.dev||[75,95];
     if(dev<a)out.push(['warn',`발현 ${mmss(dev)}로 짧아요 (목표 ${mmss(a)}~${mmss(b)}). 풋맛이 날 수 있어요.`]);else if(dev>b)out.push(['warn',`발현 ${mmss(dev)}로 길어요 (목표 ${mmss(a)}~${mmss(b)}).`]);else out.push(['ok',`발현 ${mmss(dev)}, DTR ${dtr.toFixed(1)}%로 목표 안이에요.`])}
   if(fc){const near=sm.filter(s=>Math.abs(s[0]-fc.t)<=20&&s[2]!=null).sort((x,y)=>Math.abs(x[0]-fc.t)-Math.abs(y[0]-fc.t));if(near.length){const r=near[0][2];if(r<4)out.push(['warn',`RoR ${r.toFixed(1)}로 힘이 빠진 채 1차에 들어갔어요.`]);else if(r>12)out.push(['warn',`RoR ${r.toFixed(1)}로 높은 채 1차에 들어갔어요. 겉만 익을 수 있어요.`]);else out.push(['ok',`1차 진입 RoR ${r.toFixed(1)}로 적당해요.`])}}
+  if(fc&&drop&&fc.T!=null&&drop.T!=null){const d=drop.T-fc.T;if(d>10)out.push(['warn',`크랙 후 ${d.toFixed(0)}℃ 올랐어요 (권장 6~8℃). 계획보다 진하게 나왔을 거예요.`]);else if(d<4)out.push(['warn',`크랙 후 ${d.toFixed(0)}℃만 올랐어요. 덜 익었을 수 있어요.`]);else out.push(['ok',`크랙 후 ${d.toFixed(0)}℃ 올라 적당해요.`])}
   if(sum.sc)out.push(['warn',`2차 크랙까지 갔어요 (${mmss(sum.sc.t)}). 필터용으로는 진한 편이에요.`]);
   return out;
 }
 let recs=LS.get(K.rec,null);if(!Array.isArray(recs)){recs=[seedRecord()];LS.set(K.rec,recs)}
 let storeWarned=false;
-function saveRecs(){if(!LS.set(K.rec,recs)&&!storeWarned){storeWarned=true;say('저장 공간이 부족해요. 기록 탭에서 백업 후 오래된 기록을 지워주세요','bad')}}
+function saveRecs(){if(!LS.set(K.rec,recs)&&!storeWarned){storeWarned=true;say('저장 공간이 부족해요. 기록 탭에서 백업 후 오래된 기록을 지워주세요','bad')}if(typeof syncSoon==='function')syncSoon()}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
 /* ---------- 알림 ---------- */
@@ -373,7 +386,7 @@ function rorSlope(win){const n=R.samples.length;if(!n)return 0;const tEnd=R.samp
 function calcRor(){const n=R.samples.length;if(n<3)return null;const tEnd=R.samples[n-1].t;let sx=0,sy=0,sxx=0,sxy=0,c=0;for(let i=n-1;i>=0;i--){const s=R.samples[i];if(tEnd-s.t>30)break;sx+=s.t;sy+=s.T;sxx+=s.t*s.t;sxy+=s.t*s.T;c++}const d=c*sxx-sx*sx;return c>=3&&d?(c*sxy-sx*sy)/d*60:null}
 
 function preheatFlow(now){
-  const tgt=+S.preheatT||200,ct=P.charge<tgt?P.charge:null,T=R.ema;
+  const tgt=Math.max(+S.preheatT||200,P.charge),ct=P.charge<tgt?P.charge:null,T=R.ema;
   R.pre.push([now,T]);while(R.pre.length&&now-R.pre[0][0]>6)R.pre.shift();
   if(!R.preReady){if(T>=tgt){R.preReady=true;if(ct==null)arm(tgt);else{say(`예열 완료. 다이얼을 낮춰 ${ct}도까지 식힌 뒤 투입하세요`,'go');if(R.src==='sim')setHeat(0,true)}}return}
   if(!R.armed){if(T<=ct+1)arm(ct);return}
@@ -399,11 +412,12 @@ function onTemp(raw){
 }
 
 function predictFC(t){const r=lastRor();if(r==null||r<=0.5||R.lastT>=S.fcT)return null;const sl=Math.min(0,Math.max(-0.12,rorSlope(90)));let T=R.lastT,rr=r,s=0;while(T<S.fcT&&s<1200){rr=Math.max(rr+sl,0.8);T+=rr/60;s++}return s>=1200?null:{eta:s,at:t+s,ror:rr}}
+function dropTemp(){return R.fc&&R.fc.T!=null?Math.round((+R.fc.T+(LV[bean.level]||LV.lm).dd)*10)/10:P.drop}
 function dropTarget(){if(!R.fc)return null;const f=R.fc.t;let d=f*P.dtr/(100-P.dtr);d=Math.min(P.dev[1],Math.max(P.dev[0],d));return f+d}
 function phaseName(){if(!R.charged)return R.armed?'투입 대기':R.preReady?'식히는 중':R.lastT!=null?'예열 중':'대기';return !R.tp?'투입 직후':!R.dry?'건조':!R.fc?'갈변':!R.drop?(R.sc?'2차 진행':'발현'):'완료'}
 function heatAdvice(){
   const r=lastRor(),ph=phaseName();
-  if(!R.charged){const tgt=+S.preheatT||200;if(R.lastT==null)return {txt:'보카보카를 연결하거나 가짜 로스터를 켜세요',lvl:'info'};if(R.armed)return {txt:'지금 생두를 투입하세요. 투입 후 다이얼 12',lvl:'go'};if(R.preReady)return {txt:`다이얼을 낮춰 ${P.charge}℃까지 식히기`,lvl:'info'};return {txt:`다이얼 12로 ${tgt}℃까지 예열`,lvl:'info'}}
+  if(!R.charged){const tgt=+S.preheatT||200;if(R.lastT==null)return {txt:'보카보카를 연결하거나 가짜 로스터를 켜세요',lvl:'info'};if(R.armed)return {txt:'지금 생두를 투입하세요. 투입 후 다이얼 12',lvl:'go'};if(R.preReady)return {txt:`다이얼을 낮춰 ${P.charge}℃까지 식히기`,lvl:'info'};return {txt:`다이얼 12로 ${Math.max(tgt,P.charge)}℃까지 예열`,lvl:'info'}}
   if(R.drop)return {txt:'배출 완료. 기록 탭에 자동 저장됐어요',lvl:'go'};
   if(R.lastT>=235)return {txt:'235℃ 이상! 즉시 배출하세요',lvl:'bad'};
   if(R.cooler&&!R.fc)return {txt:'쿨러를 끄세요! 열을 빼앗고 있어요',lvl:'bad'};
@@ -425,6 +439,7 @@ function analyze(t){
   if(!R.fc&&!R.drop){
     R.pred=R.tp?predictFC(t):null;if(R.pred&&R.pred.eta>360)R.pred=null;
     if(R.pred&&R.pred.eta<=S.lead&&!A.fcSoon){A.fcSoon=1;const h=heatAdvice();say(`1차 크랙 약 ${Math.max(10,Math.round(R.pred.eta/10)*10)}초 전. ${R.cooler?'쿨러를 끄고, ':''}${h.txt}`,'warn')}
+    if(R.pred&&R.pred.eta<=120&&R.pred.eta>15&&r!=null&&!A.bump){const r30=rorAt(t-30);if(r30!=null&&r-r30>=1.5){A.bump=1;say('크랙 직전에 RoR이 오르고 있어요. 다이얼을 11로 내려 보세요','warn')}}
     if(T>=S.fcT&&R.fcCross==null)R.fcCross=t;
     if(R.fcCross!=null&&!A.fcAsk&&t-R.fcCross>=5){A.fcAsk=1;say('1차 크랙 온도를 넘었어요. 팝 소리가 들리면 1차 버튼을 누르세요')}
     if(R.fcCross!=null&&t-R.fcCross>=45)markFc(true);
@@ -440,7 +455,9 @@ function analyze(t){
   if(R.fc&&!R.drop){const dt=dropTarget();
     if(!A.d15&&t>=dt-15){A.d15=1;say('15초 후 배출. 쿨러를 준비하세요','warn')}
     if(!A.d0&&t>=dt){A.d0=1;say('지금 배출하세요! 쿨러 켜고 배출','go')}
-    if(!A.dT&&T>=P.drop&&t<dt-15){A.dT=1;say(`배출 목표 온도 ${P.drop}도 도달. 배출을 준비하세요`,'warn')}
+    const dT=dropTemp();
+    if(!A.dT&&T>=dT&&t<dt-15){A.dT=1;say(`크랙 후 ${(T-R.fc.T).toFixed(0)}도 올라 배출 목표 ${dT}도 도달. 배출하세요`,'go')}
+    if(T>=dT+4&&cooldown('over',30))say('크랙 후 온도가 너무 올랐어요. 지금 배출하세요','bad');
     if(!A.late&&t>=dt+20){A.late=1;say('배출이 늦어지고 있어요','bad')}
   }
 }
@@ -462,13 +479,14 @@ function buildRecord(partial){
   return {id:R.id,date:R.startedAt,bean:{...bean},prof:{dtr:P.dtr,dev:P.dev,drop:P.drop,fcWin:P.fcWin,charge:P.charge},samples:R.samples.map(s=>[s.t,+s.T.toFixed(1),s.r==null?null:+s.r.toFixed(2)]),events:R.events.slice(),sum,notes:{taste:'',color:'',rating:partial?'':''},sim:R.src==='sim',interrupted:!!partial,chargeEpoch:R.src==='sim'?null:R.chargeAt};
 }
 function saveLive(){if(!R.charged||R.drop||R.src==='sim')return;const rec=buildRecord(true);rec.lastAt=Date.now()/1000;LS.set(K.live,rec)}
-function upsertRec(rec){const i=recs.findIndex(x=>x.id===rec.id);if(i>=0)recs[i]={...rec,notes:recs[i].notes||rec.notes};else recs.unshift(rec);saveRecs();renderRecs()}
+function upsertRec(rec){rec.mod=Date.now();const i=recs.findIndex(x=>x.id===rec.id);if(i>=0)recs[i]={...rec,notes:recs[i].notes||rec.notes};else recs.unshift(rec);saveRecs();renderRecs()}
 function doDrop(){
   if(!R.charged||R.drop)return;
   R.drop={t:+(clock()-R.chargeAt).toFixed(1),T:R.lastT};ev('drop');
   const rec=buildRecord(false);rec.interrupted=false;
   say(`배출. 총 ${mmss(rec.sum.total)}${rec.sum.dtr!=null?`, DTR ${rec.sum.dtr.toFixed(0)}퍼센트`:''}. 기록을 저장했어요`,'go');
   upsertRec(rec);LS.del(K.live);
+  if(R.fc&&!R.fc.auto&&R.src!=='sim'){const temps=recs.filter(r=>!r.sim&&!r.approx&&r.sum&&r.sum.fc&&!r.sum.fc.auto&&r.sum.fc.T!=null).slice(0,3).map(r=>+r.sum.fc.T);if(temps.length){const avg=Math.round(temps.reduce((a,b)=>a+b,0)/temps.length*2)/2;if(Math.abs(avg-S.fcT)>=0.5){S.fcT=avg;S.calMod=Date.now();LS.set(K.set,S);fillSet();renderProfile();say(`내 기계 1차 기준을 ${avg}도로 맞췄어요`)}}}
   if(sim)setTimeout(()=>{if(sim)sim.stop()},1500);
   updButtons();schedule();
 }
@@ -556,7 +574,7 @@ async function bleConnect(mode,all){
   try{
     if(sim){sim.stop();sim=null;if(R.src==='sim'){R.src=null;newRoast()}}
     ble.t0=Date.now()/1000;ble.mode=mode;ble.dec={};ble.tempChar=null;ble.lastV=null;ble.rejects=0;
-    const opt=all?{acceptAllDevices:true,optionalServices:svcList()}:{filters:[{namePrefix:'BOCA'},{namePrefix:'Boca'},{services:[NUS_SVC]}],optionalServices:svcList()};
+    const opt=all?{acceptAllDevices:true,optionalServices:svcList()}:{filters:[{namePrefix:'BOCA'},{namePrefix:'Boca'},{namePrefix:'PRL'},{services:[NUS_SVC]}],optionalServices:svcList()};
     const dev=await navigator.bluetooth.requestDevice(opt);
     ble.dev=dev;dl(`기기 선택: ${dev.name||'(이름 없음)'} ${dev.id}`);
     dev.addEventListener('gattserverdisconnected',onDisc);
@@ -623,21 +641,21 @@ function render(){
   $('#oT').textContent=f1(R.lastT);
   let tsub=R.tp?`TP ${Math.round(R.tp.T)}℃ ${mmss(R.tp.t)}`:' ';
   if(ref&&R.charged&&R.lastT!=null){const rt=interpT(ref.samples,R.drop?R.drop.t:t);if(rt!=null){const dd=R.lastT-rt;tsub=`기준 대비 ${dd>=0?'+':''}${dd.toFixed(1)}`}}
-  if(!R.charged&&R.lastT!=null)tsub=R.armed?`투입 목표 ${P.charge}℃`:R.preReady?`식혀서 ${P.charge}℃`:`예열 목표 ${S.preheatT}℃`;
+  if(!R.charged&&R.lastT!=null)tsub=R.armed?`투입 목표 ${P.charge}℃`:R.preReady?`식혀서 ${P.charge}℃`:`예열 목표 ${Math.max(+S.preheatT,P.charge)}℃`;
   $('#oTsub').textContent=tsub;
   $('#oR').textContent=R.charged&&R.tp?f1(r):'--';
   $('#oRsub').textContent=R.pred&&!R.fc?`1차 예상 ${mmss(R.pred.at)}`:R.fc?`1차 ${mmss(R.fc.t)}`:' ';
-  if(R.fc){const end=R.drop?R.drop.t:t,dev=end-R.fc.t;$('#oD').textContent=(dev/end*100).toFixed(1)+'%';$('#oDsub').textContent=`발현 ${mmss(dev)} · 목표 ${P.dtr}%`}
+  if(R.fc){const end=R.drop?R.drop.t:t,dev=end-R.fc.t;$('#oD').textContent=(dev/end*100).toFixed(1)+'%';$('#oDsub').textContent=`ΔT ${R.lastT-R.fc.T>=0?'+':''}${(R.lastT-R.fc.T).toFixed(1)}℃ · 발현 ${mmss(dev)}`}
   else{$('#oD').textContent='--';$('#oDsub').textContent=`목표 DTR ${P.dtr}%`}
   const h=heatAdvice();let main=h.txt,sub='',lvl=h.lvl;
-  if(R.charged&&!R.drop){if(R.fc){const dt=dropTarget();sub=`배출까지 ${mmss(dt-t)} (예정 ${mmss(dt)}, 목표 ${P.drop}℃)`}else if(R.pred)sub=`1차 예상 ${mmss(R.pred.at)} · ${mmss(R.pred.eta)} 후 · 크랙 때 RoR 약 ${R.pred.ror.toFixed(1)}`;else sub=`목표 1차 ${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}`}
+  if(R.charged&&!R.drop){if(R.fc){const dt=dropTarget();sub=`배출까지 ${mmss(dt-t)} (예정 ${mmss(dt)}) 또는 ${dropTemp()}℃ 도달 시`}else if(R.pred)sub=`1차 예상 ${mmss(R.pred.at)} · ${mmss(R.pred.eta)} 후 · 크랙 때 RoR 약 ${R.pred.ror.toFixed(1)}`;else sub=`목표 1차 ${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}`}
   if(!R.charged&&R.lastT!=null)sub=`현재 ${f1(R.lastT)}℃ · 투입은 온도가 뚝 떨어지면 자동으로 감지해요`;
   if(R.flash&&now<R.flash.until&&R.flash.lvl!=='info'){main=R.flash.text;lvl=R.flash.lvl;sub=h.txt}
   const a=$('#advice');a.className='advice '+lvl;a.innerHTML=esc(main)+(sub?`<small>${esc(sub)}</small>`:'');
   const end=R.drop?R.drop.t:t||0,fc=R.fc?R.fc.t:null;
   const segs=!R.charged||!end?[]:[['건조',R.dry?R.dry.t:end,'#d9b77a'],['갈변',R.dry?(fc??end)-R.dry.t:0,'#b9774a'],['발현',fc!=null?end-fc:0,'#7a4a2c']];
   $('#phase').innerHTML=segs.filter(s=>s[1]>0).map(s=>`<div style="width:${s[1]/end*100}%;background:${s[2]}">${s[0]} ${Math.round(s[1]/end*100)}%</div>`).join('');
-  drawChart($('#cv'),{samples:R.samples.map(s=>[s.t,s.T,s.r]),events:R.events,prof:P,fcT:+S.fcT,predAt:!R.fc&&R.pred?R.pred.at:null,dropAt:R.fc&&!R.drop?dropTarget():null,ref,tpT:R.tp?R.tp.t:9999});
+  drawChart($('#cv'),{samples:R.samples.map(s=>[s.t,s.T,s.r]),events:R.events,prof:{...P,drop:dropTemp()},fcT:+S.fcT,predAt:!R.fc&&R.pred?R.pred.at:null,dropAt:R.fc&&!R.drop?dropTarget():null,ref,tpT:R.tp?R.tp.t:9999});
 }
 function updButtons(){
   const canCancel=R.charged&&R.autoCharged&&!R.drop&&clock()<R.cancelUntil;
@@ -768,8 +786,8 @@ function renderLib(){
 }
 $('#beanLib').addEventListener('click',e=>{const l=e.target.closest('[data-load]'),d=e.target.closest('[data-del]');
   if(l){const b=beans.find(x=>x.id===l.dataset.load);if(b){bean={...DEF_BEAN,...b};delete bean.id;LS.set(K.bean,bean);fillBean();renderProfile();renderLib();$('#scanMsg').textContent=`"${b.name}"을(를) 불러왔어요.`}}
-  if(d){const b=beans.find(x=>x.id===d.dataset.del);if(b)ask(`"${b.name}"을(를) 보관함에서 지울까요? 로스팅 기록은 남아요.`,()=>{beans=beans.filter(x=>x.id!==b.id);LS.set(K.beans,beans);renderLib()})}});
-$('#bBeanSave').onclick=()=>{if(!bean.name){$('#scanMsg').textContent='생두 이름을 먼저 넣어주세요.';return}const i=beans.findIndex(x=>sameBean(x.name,bean.name));const b={...bean,id:i>=0?beans[i].id:'b'+Date.now()};if(i>=0)beans[i]=b;else beans.unshift(b);LS.set(K.beans,beans);renderLib();$('#scanMsg').textContent=`"${bean.name}"을(를) 보관함에 저장했어요.`};
+  if(d){const b=beans.find(x=>x.id===d.dataset.del);if(b)ask(`"${b.name}"을(를) 보관함에서 지울까요? 로스팅 기록은 남아요.`,()=>{beans=beans.filter(x=>x.id!==b.id);addTomb(b.id);LS.set(K.beans,beans);renderLib();syncSoon()})}});
+$('#bBeanSave').onclick=()=>{if(!bean.name){$('#scanMsg').textContent='생두 이름을 먼저 넣어주세요.';return}const i=beans.findIndex(x=>sameBean(x.name,bean.name));const b={...bean,id:i>=0?beans[i].id:'b'+Date.now(),mod:Date.now()};if(i>=0)beans[i]=b;else beans.unshift(b);LS.set(K.beans,beans);renderLib();syncSoon();$('#scanMsg').textContent=`"${bean.name}"을(를) 보관함에 저장했어요.`};
 $('#bBeanNew').onclick=()=>{bean={...DEF_BEAN,name:'',origin:'',variety:'',altMin:'',altMax:'',moisture:'',density:'',screen:'',grade:'',agtron:'',cropDate:'',notes:'',level:bean.level,batch:bean.batch,place:bean.place,amb:bean.amb};LS.set(K.bean,bean);fillBean();renderProfile();renderLib();$('#b-name').focus()};
 $('#beanForm').addEventListener('input',e=>{const k=e.target.id.replace('b-','');if(!BF.includes(k))return;const v=e.target.value;bean[k]=e.target.type==='number'&&v!==''?+v:v;e.target.classList.remove('got');LS.set(K.bean,bean);renderProfile();if(k==='name')renderLib()});
 $('#bScan').onclick=()=>{$('#scanFile').value='';$('#scanFile').click()};
@@ -809,12 +827,12 @@ function renderRecs(){
   <h3>맛 기록</h3><div class="form"><label class="full">맛<input id="nTaste" value="${esc(x.notes&&x.notes.taste)}"></label><label>원두 색·아그트론<input id="nColor" value="${esc(x.notes&&x.notes.color)}"></label><label>평점 (1~5)<input id="nRate" type="number" min="1" max="5" value="${esc(x.notes&&x.notes.rating)}"></label></div>
   <div class="btns"><button id="rRef">${S.refId===x.id?'기준 곡선 해제':'기준 곡선으로 고정'}</button>${s.fc&&!s.fc.auto&&!x.approx?`<button id="rCal">1차 ${f1(s.fc.T)}℃로 보정</button>`:''}<button id="rCsv">CSV 저장</button><button id="rCopy">기록 복사</button><button id="rDel" class="danger">삭제</button><button id="rClose">닫기</button></div><div class="small" id="rMsg"></div></div>`;
   requestAnimationFrame(()=>drawChart($('#rcv'),{samples:x.samples,events:x.events,prof:x.prof,fcT:s.fc?s.fc.T:null,tpT:s.tp?s.tp.t:60}));
-  const upd=()=>{x.notes={taste:$('#nTaste').value,color:$('#nColor').value,rating:$('#nRate').value};saveRecs()};['#nTaste','#nColor','#nRate'].forEach(q=>$(q).addEventListener('change',()=>{upd();renderRecs()}));
+  const upd=()=>{x.notes={taste:$('#nTaste').value,color:$('#nColor').value,rating:$('#nRate').value};x.mod=Date.now();saveRecs()};['#nTaste','#nColor','#nRate'].forEach(q=>$(q).addEventListener('change',()=>{upd();renderRecs()}));
   $('#rRef').onclick=()=>{S.refId=S.refId===x.id?null:x.id;LS.set(K.set,S);renderRecs();renderProfile()};
-  if($('#rCal'))$('#rCal').onclick=()=>{S.fcT=+(+s.fc.T).toFixed(1);LS.set(K.set,S);fillSet();renderProfile();$('#rMsg').textContent=`1차 기준 온도를 ${S.fcT}℃로 바꿨어요.`};
+  if($('#rCal'))$('#rCal').onclick=()=>{S.fcT=+(+s.fc.T).toFixed(1);S.calMod=Date.now();LS.set(K.set,S);syncSoon();fillSet();renderProfile();$('#rMsg').textContent=`1차 기준 온도를 ${S.fcT}℃로 바꿨어요.`};
   $('#rCsv').onclick=()=>{const ok=download(`로스트내비_${dayOf(x.date).replace(/-/g,'')}_${safeName(x.bean&&x.bean.name)}.csv`,recCsv(x),'text/csv;charset=utf-8');$('#rMsg').textContent=ok?'다운로드 폴더에 저장했어요. 로스팅 코파일럿·일지에서 불러올 수 있어요.':'이 화면에선 파일 저장이 막혀 있어요. 기록 복사를 써주세요.'};
   $('#rCopy').onclick=()=>copy(JSON.stringify(x),'#rMsg');
-  $('#rDel').onclick=()=>ask('이 기록을 삭제할까요?',()=>{recs=recs.filter(r=>r.id!==x.id);if(S.refId===x.id){S.refId=null;LS.set(K.set,S)}openId=null;saveRecs();renderRecs();renderProfile()});
+  $('#rDel').onclick=()=>ask('이 기록을 삭제할까요? 동기화된 다른 기기에서도 지워져요.',()=>{recs=recs.filter(r=>r.id!==x.id);addTomb(x.id);if(S.refId===x.id){S.refId=null;LS.set(K.set,S)}openId=null;saveRecs();renderRecs();renderProfile()});
   $('#rClose').onclick=()=>{openId=null;renderRecs()};
 }
 $('#recList').addEventListener('click',e=>{const b=e.target.closest('.rc');if(!b)return;openId=b.dataset.id;renderRecs();window.scrollTo({top:0})});
@@ -847,7 +865,7 @@ function recFromJournal(r){
   pts.sort((a,b)=>a.t-b.t);if(pts.length<3)return null;evs[0].T=pts[0].T;
   return {id:'j'+String((r.roastDate||'')+(r.beanName||'')+(r.roastCount||'')).replace(/\s/g,'').slice(0,60),date:(r.roastDate||'')+(r.roastCount?` (${r.roastCount}회차)`:''),approx:true,imported:'로스팅일지',bean:{...DEF_BEAN,name:r.beanName||'생두',process:procKey(r.process||r.processing||'')||'other',batch:num(r.inputWeight||r.weight)||''},prof:null,samples:coarseRor(pts),events:evs,notes:{taste:r.memo||'',color:'',rating:''}};
 }
-function addImported(list){let n=0;for(const x of list){if(!x||!x.id||!Array.isArray(x.samples)||!Array.isArray(x.events))continue;if(recs.some(r=>r.id===x.id))continue;x.sum=summarize(x.events);recs.push(x);n++}recs.sort((a,b)=>String(b.date).localeCompare(String(a.date)));saveRecs();renderRecs();renderProfile();return n}
+function addImported(list){let n=0;for(const x of list){if(!x||!x.id||!Array.isArray(x.samples)||!Array.isArray(x.events))continue;if(recs.some(r=>r.id===x.id))continue;x.sum=summarize(x.events);x.mod=x.mod||Date.now();recs.push(x);n++}recs.sort((a,b)=>String(b.date).localeCompare(String(a.date)));saveRecs();renderRecs();renderProfile();return n}
 $('#bImpFile').onclick=()=>{$('#impFile').value='';$('#impFile').click()};
 $('#impFile').onchange=async e=>{let n=0,bad=0;for(const f of e.target.files){const txt=await f.text();try{
   if(/\.csv$/i.test(f.name)||/^﻿?#\s*BOKA_COPILOT_CSV/.test(txt)){const r=recFromCsv(txt,f.name.replace(/\.csv$/i,''));r?n+=addImported([r]):bad++}
@@ -859,6 +877,59 @@ $('#bImp').onclick=()=>{try{let d=JSON.parse($('#impText').value);if(d&&d.record
 $('#bExpAll').onclick=()=>copy(JSON.stringify({app:'roastnav',v:2,records:recs,beans,settings:S}),'#impMsg');
 $('#bBackup').onclick=()=>{const ok=download(`로스트내비_백업_${nowLocal().slice(0,10).replace(/-/g,'')}.json`,JSON.stringify({app:'roastnav',v:2,records:recs,beans,settings:S}),'application/json');$('#impMsg').textContent=ok?'다운로드 폴더에 백업 파일을 저장했어요.':'이 화면에선 파일 저장이 막혀 있어요. 전체 기록 복사를 써주세요.'};
 function ask(text,yes){$('#mText').textContent=text;$('#modal').classList.add('show');$('#mYes').onclick=()=>{$('#modal').classList.remove('show');yes()};$('#mNo').onclick=()=>$('#modal').classList.remove('show')}
+
+/* ---------- GitHub 동기화 (비공개 Gist) ---------- */
+const KS='roastnav.v1.sync',KD='roastnav.v1.deleted',GH='https://api.github.com',FN='roastnav.json';
+let SY={token:'',gistId:'',viewId:'',last:0,...LS.get(KS,{})};
+let tomb=LS.get(KD,[]);if(!Array.isArray(tomb))tomb=[];
+const saveSY=()=>LS.set(KS,SY);
+function addTomb(id){tomb.push({id,at:Date.now()});LS.set(KD,tomb)}
+async function gh(path,opt={},auth=true){
+  const h={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};if(auth&&SY.token)h.Authorization='Bearer '+SY.token;if(opt.body)h['Content-Type']='application/json';
+  const r=await fetch(GH+path,{...opt,headers:h,cache:'no-store'});
+  if(!r.ok){const e=new Error(r.status===401?'토큰이 맞지 않거나 만료됐어요':r.status===404?'동기화 저장 공간을 찾지 못했어요':r.status===403||r.status===429?'GitHub 사용 한도에 걸렸어요. 잠시 뒤 다시 해보세요':'GitHub 오류 '+r.status);e.status=r.status;throw e}
+  return r.json();
+}
+function payload(){return {app:'roastnav',v:3,updatedAt:Date.now(),records:recs,beans,deleted:tomb.slice(-500),cal:{fcT:S.fcT,preheatT:S.preheatT,yellowT:S.yellowT,mod:S.calMod||0}}}
+async function readGist(id,auth){const g=await gh('/gists/'+id,{},auth);const f=g.files&&g.files[FN];if(!f)return null;let txt=f.content;if(f.truncated&&f.raw_url)txt=await (await fetch(f.raw_url,{cache:'no-store'})).text();return JSON.parse(txt||'{}')}
+const sig=()=>JSON.stringify([recs.map(r=>r.id+':'+(r.mod||0)),beans.map(b=>b.name+':'+(b.mod||0)),S.fcT,S.preheatT]);
+function mergeIn(d){
+  if(!d||typeof d!=='object')return false;const before=sig();
+  const dm=new Map();for(const t of [...tomb,...(Array.isArray(d.deleted)?d.deleted:[])])if(t&&t.id)dm.set(t.id,Math.max(dm.get(t.id)||0,t.at||0));
+  tomb=[...dm].map(([id,at])=>({id,at}));LS.set(KD,tomb);
+  const m=new Map();for(const r of [...recs,...(Array.isArray(d.records)?d.records:[])]){if(!r||!r.id||!Array.isArray(r.samples)||!Array.isArray(r.events))continue;const c=m.get(r.id);if(!c||(r.mod||0)>(c.mod||0))m.set(r.id,r)}
+  for(const [id,at] of dm){const r=m.get(id);if(r&&(r.mod||0)<=at)m.delete(id)}
+  recs=[...m.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date)));recs.forEach(r=>{r.sum=summarize(r.events)});LS.set(K.rec,recs);
+  const bm=new Map();for(const b of [...beans,...(Array.isArray(d.beans)?d.beans:[])]){if(!b||!b.name)continue;const k=String(b.name).replace(/\s+/g,'').toLowerCase(),c=bm.get(k);if(!c||(b.mod||0)>(c.mod||0))bm.set(k,b)}
+  for(const [k,b] of [...bm])if(b.id&&dm.has(b.id)&&(b.mod||0)<=dm.get(b.id))bm.delete(k);
+  beans=[...bm.values()];LS.set(K.beans,beans);
+  if(d.cal&&(d.cal.mod||0)>(S.calMod||0)){if(d.cal.fcT)S.fcT=d.cal.fcT;if(d.cal.preheatT)S.preheatT=d.cal.preheatT;if(d.cal.yellowT)S.yellowT=d.cal.yellowT;S.calMod=d.cal.mod;LS.set(K.set,S);fillSet()}
+  const changed=before!==sig();if(changed){renderRecs();renderLib();renderProfile()}return changed;
+}
+let syncBusy=false,syncAgain=false,syncTimer=null;
+function syncSoon(){if(!SY.token)return;clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncNow(false),2500)}
+async function syncNow(manual){
+  if(syncBusy){syncAgain=true;return}syncBusy=true;
+  try{
+    if(!SY.token){if(SY.viewId){setSync('불러오는 중…');mergeIn(await readGist(SY.viewId,false));SY.last=Date.now();saveSY();setSync()}else if(manual)setSync('먼저 토큰을 넣고 연결을 누르세요.');return}
+    setSync('동기화 중…');
+    if(!SY.gistId){const list=await gh('/gists?per_page=100');const g=Array.isArray(list)&&list.find(x=>x.files&&x.files[FN]);if(g)SY.gistId=g.id;else{const g2=await gh('/gists',{method:'POST',body:JSON.stringify({description:'로스트 내비 로스팅 기록 (자동 동기화)',public:false,files:{[FN]:{content:JSON.stringify(payload())}}})});SY.gistId=g2.id}saveSY()}
+    mergeIn(await readGist(SY.gistId,true));
+    await gh('/gists/'+SY.gistId,{method:'PATCH',body:JSON.stringify({files:{[FN]:{content:JSON.stringify(payload())}}})});
+    SY.last=Date.now();saveSY();setSync();if(manual)say('동기화했어요');
+  }catch(e){if(e.status===401){SY.token='';saveSY()}setSync('동기화 실패: '+(e.message||e)+(e.status?'':' (인터넷 연결을 확인하세요)'))}
+  finally{syncBusy=false;if(syncAgain){syncAgain=false;syncSoon()}}
+}
+function setSync(msg){
+  const t=SY.last?new Date(SY.last):null,when=t?`${t.getMonth()+1}/${t.getDate()} ${pad(t.getHours())}:${pad(t.getMinutes())}`:'';
+  const base=SY.token?`켜짐 · 기록이 GitHub에 자동 저장돼요${when?` · 마지막 ${when}`:''}`:SY.viewId?`보기 전용 · 폰에서 올린 기록을 불러와요${when?` · 마지막 ${when}`:''}`:'꺼짐 · 이 브라우저에만 저장돼요';
+  $('#syncState').textContent=msg||base;$('#syncLine').textContent='동기화: '+(msg||base);
+}
+$('#bSyncOn').onclick=async()=>{const t=$('#syncToken').value.trim();if(!/^(ghp_|github_pat_|gho_)/.test(t)&&t.length<30){setSync('토큰 값이 아닌 것 같아요. ghp_ 로 시작하는 값을 붙여넣어 주세요.');return}SY.token=t;SY.gistId='';saveSY();$('#syncToken').value='';await syncNow(true)};
+$('#bSyncNow').onclick=()=>syncNow(true);$('#bSyncNow2').onclick=()=>syncNow(true);
+$('#bViewLink').onclick=()=>{const id=SY.gistId||SY.viewId;if(!id){setSync('먼저 연결해서 한 번 동기화하세요.');return}copy(location.origin+location.pathname+'#view-'+id,'#syncState')};
+$('#bSyncOff').onclick=()=>ask('이 브라우저의 동기화를 끌까요? GitHub에 올라간 기록은 그대로 남아요.',()=>{SY={token:'',gistId:'',viewId:'',last:0};saveSY();setSync()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&(SY.token||SY.viewId)&&Date.now()-SY.last>30000)syncNow(false)});
 
 /* ---------- 끊긴 로스팅 복구 ---------- */
 function checkLive(){
@@ -878,7 +949,7 @@ $('#bResume').onclick=()=>{const lv=LS.get(K.live,null);if(!lv)return;$('#resume
 /* ---------- 설정 ---------- */
 const SF=['preheatT','fcT','yellowT','lead','refAuto','parse','bocaK','bocaB','off','chr','extraSvc','voice','vib'];
 function fillSet(){SF.forEach(k=>{$('#s-'+k).value=S[k]??''})}
-$('#v-set').addEventListener('input',e=>{const k=e.target.id.replace('s-','');if(!SF.includes(k))return;const v=e.target.value;S[k]=e.target.type==='number'?(v===''?DEF_SET[k]:+v):v;LS.set(K.set,S);if(['fcT','preheatT','refAuto'].includes(k))renderProfile();if(k==='parse'||k==='off')ble.dec={}});
+$('#v-set').addEventListener('input',e=>{const k=e.target.id.replace('s-','');if(!SF.includes(k))return;const v=e.target.value;S[k]=e.target.type==='number'?(v===''?DEF_SET[k]:+v):v;if(['fcT','preheatT','yellowT'].includes(k)){S.calMod=Date.now();syncSoon()}LS.set(K.set,S);if(['fcT','preheatT','refAuto'].includes(k))renderProfile();if(k==='parse'||k==='off')ble.dec={}});
 $('#bTestVoice').onclick=()=>speak('음성 알림 시험입니다. 1차 크랙 약 1분 전.','warn');
 
 /* ---------- 버튼 ---------- */
@@ -901,9 +972,11 @@ document.addEventListener('click',()=>{try{if(actx&&actx.state==='suspended')act
 new ResizeObserver(()=>schedule()).observe($('#cv'));
 setInterval(()=>{if(R.charged&&!R.drop)schedule();else if(R.charged&&R.autoCharged)updButtons()},1000);
 
-fillBean();fillSet();renderProfile();renderLib();renderRecs();updButtons();setPill();checkLive();
+{const hv=location.hash.match(/^#view-([0-9a-f]{8,})$/i);if(hv&&hv[1]!==SY.gistId){SY.viewId=hv[1];saveSY()}}
+fillBean();fillSet();renderProfile();renderLib();renderRecs();updButtons();setPill();checkLive();setSync();
+if(SY.token||SY.viewId)syncNow(false);
 if(!navigator.bluetooth)bleUnavailable();
-window.__rn={parseBeanText,bocaTemp,recCsv,recFromCsv,get R(){return R},get recs(){return recs}};
+window.__rn={parseBeanText,bocaTemp,recCsv,recFromCsv,mergeIn,get R(){return R},get recs(){return recs},get SY(){return SY},get S(){return S}};
 }
 </script>
 </body>
