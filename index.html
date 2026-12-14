@@ -64,6 +64,12 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 .advice.warn{border-color:var(--warn)}.advice.bad{border-color:var(--bad);background:#3a1714}.advice.go{border-color:var(--ok);background:#183020}
 .fig{position:relative;height:min(46vh,420px);min-height:240px;background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.fig .hl{position:absolute;top:12px;bottom:24px;width:1px;background:rgba(233,199,154,.7);display:none;pointer-events:none}
+.fig .dot{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;border:2px solid #14100d;display:none;pointer-events:none}
+.fig .dot.t{background:var(--temp)}.fig .dot.r{background:var(--ror)}
+.fig .tip{position:absolute;top:8px;display:none;pointer-events:none;background:rgba(15,11,9,.94);border:1px solid #5a4636;border-radius:10px;padding:6px 10px;font-size:13px;line-height:1.5;white-space:nowrap;z-index:2;font-variant-numeric:tabular-nums}
+.fig .tip b{color:var(--crema)}.fig .tip .tt{color:var(--temp)}.fig .tip .rr{color:var(--ror)}.fig .tip .mu{color:var(--mute)}
+.fig.hov .hl,.fig.hov .tip,.fig.hov .dot.on{display:block}
 .phase{display:flex;height:22px;border-radius:8px;overflow:hidden;margin-top:6px;font-size:12px;background:var(--panel)}
 .phase div{display:flex;align-items:center;justify-content:center;white-space:nowrap;overflow:hidden;color:#1b130d;font-weight:600}
 .ctl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}
@@ -117,7 +123,8 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 
 <style>
 .form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.form label{font-size:13px;color:var(--mute);display:grid;gap:4px}
+.form label{font-size:13px;color:var(--mute);display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+select{max-width:100%;text-overflow:ellipsis}
 .form .full{grid-column:1/-1}
 .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
 .kv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -602,6 +609,7 @@ function drawChart(cv,d){
   const tMax=Math.max(720,(sm.length?sm[sm.length-1][0]:0)+60,d.dropAt?d.dropAt+40:0,d.predAt?d.predAt+40:0,refEnd+20);
   const L=36,Rm=34,T=12,B=24,pw=W-L-Rm,ph=H-T-B,tMin=60,tTop=240,rTop=30;
   const X=t=>L+t/tMax*pw,Y=v=>T+(1-(v-tMin)/(tTop-tMin))*ph,YR=v=>T+(1-v/rTop)*ph;
+  cv._map={L,pw,T,ph,tMax,X,Y,YR,tMin,tTop,rTop,W,H,sm,events:d.events||[],ref:d.ref||null,tpT:d.tpT??60};attachHover(cv);
   c.font='11px "IBM Plex Sans KR",system-ui,sans-serif';c.lineWidth=1;
   if(d.prof&&d.prof.fcWin){c.fillStyle='rgba(233,199,154,.07)';c.fillRect(X(d.prof.fcWin[0]),T,X(d.prof.fcWin[1])-X(d.prof.fcWin[0]),ph)}
   c.strokeStyle='#33281f';c.fillStyle='#8f7d69';
@@ -615,7 +623,7 @@ function drawChart(cv,d){
   const line=(pts,col,w,yf,dash)=>{c.strokeStyle=col;c.lineWidth=w;c.setLineDash(dash||[]);c.beginPath();let on=false;for(const p of pts){if(p[1]==null){on=false;continue}const x=X(p[0]),y=Math.max(T,Math.min(T+ph,yf(p[1])));on?c.lineTo(x,y):c.moveTo(x,y);on=true}c.stroke();c.setLineDash([]);c.lineWidth=1};
   if(d.ref){line(d.ref.samples.map(s=>[s[0],s[1]]),'rgba(255,138,61,.35)',2,Y,[6,5]);
     const rs=summarize(d.ref.events||[]);[['기준 1차',rs.fc],['기준 배출',rs.drop]].forEach(([lab,e],i)=>{if(!e)return;c.strokeStyle='rgba(181,162,140,.35)';c.setLineDash([2,4]);c.beginPath();c.moveTo(X(e.t),T);c.lineTo(X(e.t),T+ph);c.stroke();c.setLineDash([]);c.fillStyle='#8f7d69';c.fillText(lab,Math.min(X(e.t)+3,L+pw-c.measureText(lab).width),T+ph-6-i*14)})}
-  if(!sm.length){c.fillStyle='#b5a28c';c.font='14px "IBM Plex Sans KR",system-ui,sans-serif';c.fillText(d.empty||'투입하면 그래프가 시작돼요',L+12,T+ph/2);return}
+  if(!sm.length){c.fillStyle='#b5a28c';c.font='14px "IBM Plex Sans KR",system-ui,sans-serif';c.fillText(d.empty||'투입하면 그래프가 시작돼요',L+12,T+ph/2);if(cv._upd)cv._upd();return}
   const tpT=d.tpT??60;
   line(sm.map(s=>[s[0],s[0]>=tpT+20&&s[2]!=null&&s[2]>=0?s[2]:null]),'#8fc3ff',2,YR);
   line(sm.map(s=>[s[0],s[1]]),'#ff8a3d',2.6,Y);
@@ -628,6 +636,42 @@ function drawChart(cv,d){
   let lastX=-99,row=0;c.font='bold 11px "IBM Plex Sans KR",system-ui,sans-serif';
   for(const e of heats){const tv=interpT(sm,e.t)??(sm[0]&&sm[0][1]);if(tv==null)continue;const px=X(e.t),py=Y(tv),txt='다이얼 '+e.v,bw=c.measureText(txt).width+10;row=px-lastX<bw+4?row+1:0;lastX=px;let by=py-26-row*20;if(by<T+40)by=py+12+row*20;const bx=Math.min(Math.max(px-bw/2,L),L+pw-bw);
     c.strokeStyle='rgba(255,138,61,.8)';c.beginPath();c.moveTo(px,py);c.lineTo(px,by<py?by+16:by);c.stroke();c.fillStyle='#ff8a3d';c.fillRect(bx,by,bw,16);c.fillStyle='#1b130d';c.fillText(txt,bx+5,by+12)}
+  if(cv._upd)cv._upd();
+}
+function nearestS(sm,t){if(!sm.length)return null;let lo=0,hi=sm.length-1;while(hi-lo>1){const m=(lo+hi)>>1;if(sm[m][0]<=t)lo=m;else hi=m}return Math.abs(sm[lo][0]-t)<=Math.abs(sm[hi][0]-t)?sm[lo]:sm[hi]}
+function attachHover(cv){
+  if(cv._hov)return;cv._hov=true;
+  const fig=cv.parentElement;fig.style.touchAction='pan-y';
+  const mk=(tag,cls)=>{const e=document.createElement(tag);e.className=cls;fig.appendChild(e);return e};
+  const vl=mk('div','hl'),dt=mk('i','dot t'),dr=mk('i','dot r'),tip=mk('div','tip');
+  let lastX=null;
+  const hide=()=>{fig.classList.remove('hov');lastX=null};
+  const upd=()=>{
+    const m=cv._map;if(lastX==null||!m||!m.sm.length){if(lastX!=null)hide();return}
+    const t=Math.max(0,Math.min(m.tMax,(lastX-m.L)/m.pw*m.tMax)),s=nearestS(m.sm,t);
+    if(!s||Math.abs(s[0]-t)>30){hide();return}
+    const px=m.X(s[0]),py=Math.max(m.T,Math.min(m.T+m.ph,m.Y(s[1])));
+    vl.style.left=px+'px';dt.style.left=px+'px';dt.style.top=py+'px';dt.classList.add('on');
+    const hasR=s[2]!=null&&s[0]>=m.tpT+20,showR=hasR&&s[2]>=0;
+    if(showR){dr.style.left=px+'px';dr.style.top=Math.max(m.T,Math.min(m.T+m.ph,m.YR(s[2])))+'px';dr.classList.add('on')}else dr.classList.remove('on');
+    const ev=m.events,fc=ev.find(e=>e.type==='fc'),tp=ev.find(e=>e.type==='tp');
+    let dial=null;for(const e of ev)if(e.type==='heat'&&e.t<=s[0]+0.5)dial=e.v;
+    const nm={charge:'투입',tp:'TP',dry:'옐로우',fc:'1차 크랙',sc:'2차 크랙',drop:'배출'};
+    const near=ev.find(e=>nm[e.type]&&Math.abs(e.t-s[0])<=3);
+    const lines=[`<b>${mmss(s[0])}</b>${near?` <span class="mu">· ${nm[near.type]}</span>`:''}`,`<span class="tt">온도 ${f1(s[1])}℃</span>`,`<span class="rr">RoR ${hasR?f1(s[2]):'--'}</span>`];
+    if(dial!=null)lines.push(`다이얼 ${dial}`);
+    if(fc&&s[0]>=fc.t){const dT=fc.T!=null?s[1]-fc.T:null;lines.push(`1차 후 ${mmss(s[0]-fc.t)}${dT!=null?` · ΔT ${dT>=0?'+':''}${dT.toFixed(1)}℃`:''}`)}
+    else if(tp&&s[0]>=tp.t&&fc==null&&R&&R.pred&&cv.id==='cv')lines.push(`<span class="mu">1차 예상 ${mmss(R.pred.at)}</span>`);
+    if(m.ref){const rt=interpT(m.ref.samples,s[0]);if(rt!=null){const dd=s[1]-rt;lines.push(`<span class="mu">기준 ${f1(rt)}℃ (${dd>=0?'+':''}${dd.toFixed(1)})</span>`)}}
+    tip.innerHTML=lines.join('<br>');fig.classList.add('hov');
+    const tw=tip.offsetWidth,fw=fig.clientWidth;let lx=px+14;if(lx+tw>fw-6)lx=px-14-tw;tip.style.left=Math.max(6,lx)+'px';
+    tip.style.top=(py<m.T+m.ph/2&&px>fw/2-40&&px<fw/2+40?m.T+m.ph-tip.offsetHeight-6:8)+'px';
+  };
+  cv._upd=upd;
+  const at=e=>{const rc=cv.getBoundingClientRect();lastX=e.clientX-rc.left;upd()};
+  cv.addEventListener('pointerdown',at);cv.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||e.buttons||e.pressure>0||fig.classList.contains('hov'))at(e)});
+  cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')hide()});
+  document.addEventListener('pointerdown',e=>{if(!fig.contains(e.target))hide()},{passive:true});
 }
 
 /* ---------- 화면 갱신 ---------- */
@@ -818,6 +862,7 @@ function renderRecs(){
   if(!x){box.innerHTML='';return}
   const s=x.sum=summarize(x.events||[]),dg=diagnose(x.samples,x.events,s,x.prof||P);
   box.innerHTML=`<div class="card" style="margin-bottom:14px"><h3 style="margin-top:0">${esc(x.bean&&x.bean.name)} · ${esc(x.date)}</h3>
+  <p class="small" style="margin:0 0 6px">그래프를 누르거나 손가락으로 옆으로 밀면 그 시점의 온도와 RoR이 보여요.</p>
   ${x.approx?'<p class="small">그래프나 일지에서 옮긴 근사값이에요.</p>':''}${x.interrupted?'<p class="small">배출 전에 끊긴 기록이에요. 자동 저장된 곳까지 남아 있어요.</p>':''}
   <div class="fig" style="height:260px;min-height:200px"><canvas id="rcv"></canvas></div>
   <div class="kv" style="margin-top:10px"><div><b>총 시간</b><span class="num">${mmss(s.total)}</span></div><div><b>투입 온도</b><span class="num">${s.charge&&s.charge.T!=null?f1(s.charge.T):'--'}</span></div>
