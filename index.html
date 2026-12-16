@@ -103,6 +103,10 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 .dv-w{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin:4px 0 10px}.dv-w label{display:grid;gap:4px;font-size:13px;color:var(--mute)}.dv-w span{grid-column:1/-1;font-size:15px;color:var(--ink)}
 .dv-row{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute);flex-wrap:wrap}.dv-row b{color:var(--ink);font-size:17px}
 .setup{margin-bottom:12px;border-color:#5a4636}
+[hidden]{display:none!important}
+.rml{list-style:none;padding:0;margin:6px 0;display:grid;gap:6px}.rml li{display:flex;gap:8px;align-items:center;background:var(--panel2);border-radius:12px;padding:8px 8px 8px 12px}
+.rml span{flex:1;min-width:0}.rml b{color:var(--crema);margin-right:4px}.rml small{display:block;color:var(--mute);font-size:12px}.rml button{min-height:38px;padding:0 10px}
+.rmbox{margin-top:10px;border:1px dashed #8a5a2c;border-radius:14px;padding:10px 12px}.rmbox summary{font-size:15px;color:var(--crema);font-weight:700}
 .setup h2{margin:0 0 10px;font-size:20px}
 .chips{display:flex;gap:8px;margin-top:8px}.chips button{flex:1;min-height:40px}.chips button.on{background:#5a3a1c;border-color:#c08a50;font-weight:700}
 </style>
@@ -119,6 +123,7 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
     <div class="chips" id="su-chips"><button data-g="150">150g</button><button data-g="175">175g</button><button data-g="200">200g</button></div>
     <div class="kv" id="su-kv" style="margin-top:10px"></div>
     <details style="margin-top:8px"><summary>다이얼 계획 · 볶기 전 확인</summary><ul class="tips" id="su-plan"></ul></details>
+    <details class="rmbox" id="su-rm"><summary id="su-rmT">🔔 이번 로스팅 알림</summary><div id="su-rmL"></div><div id="su-rmF"></div></details>
     <div class="btns"><button id="su-ble" class="primary">보카보카 연결하고 시작</button><button id="su-sim">가짜 로스터로 연습</button></div>
     <p class="small" style="margin:6px 0 0">산지·가공·밀도 같은 생두 정보는 생두 탭에서 바꾸거나 사진으로 읽어올 수 있어요. 투입량과 배전도에 따라 투입 온도와 배출 목표가 바로 바뀌어요.</p>
   </section>
@@ -433,6 +438,38 @@ function say(text,lvl='info'){
   speak(text,lvl);
 }
 
+/* ---------- 다음 로스팅 알림 ---------- */
+const KR='roastnav.v1.reminders';
+let rms=LS.get(KR,[]);if(!Array.isArray(rms))rms=[];
+const RMT={pre:'로스팅 시작 전',charge:'투입할 때',tp:'TP 때',dry:'옐로우 때',temp:'화면 온도 도달',time:'투입 후 시간',pre_fc:'1차 1분 전',fc:'1차 크랙 때',drop:'배출할 때'};
+const saveRms=()=>{LS.set(KR,rms);if(typeof syncSoon==='function')syncSoon()};
+const rmActive=()=>rms.filter(r=>r.on!==false&&(r.bean==='*'||sameBean(r.bean,bean.name)));
+const rmWhen=r=>r.trigger==='temp'?`화면 ${r.value}℃`:r.trigger==='time'?`투입 후 ${mmss(r.value)}`:RMT[r.trigger]||r.trigger;
+function fireRm(trig,t,T){
+  if(!R)return;for(const r of rmActive()){if(r.trigger!==trig)continue;const k='rm'+r.id;if(R.A[k])continue;
+    if(trig==='temp'&&!(T!=null&&R.tp&&T>=+r.value))continue;if(trig==='time'&&!(t!=null&&t>=+r.value))continue;
+    R.A[k]=1;(R.rmFired=R.rmFired||new Set()).add(r.id);say('알림: '+r.text,'warn')}
+}
+function rmOnDrop(){if(!R||!R.rmFired)return;let ch=false;for(const r of rms)if(r.once&&R.rmFired.has(r.id)&&r.on!==false){r.on=false;r.mod=Date.now();ch=true}if(ch)saveRms()}
+function rmFormHtml(pre,beanName){return `<div class="form rmf">
+  <label>언제<select id="${pre}Trig">${Object.entries(RMT).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
+  <label id="${pre}ValL" hidden><span id="${pre}ValT">값</span><input id="${pre}Val" inputmode="decimal" placeholder=""></label>
+  <label class="full">알려줄 내용<input id="${pre}Text" placeholder="예: 다이얼 10으로 한 번만 내리고 그대로 두기"></label>
+  <label>대상<select id="${pre}Bean"><option value="${esc(beanName||'')}">${esc(beanName||'이 생두')}만</option><option value="*">모든 생두</option></select></label>
+  <label>반복<select id="${pre}Once"><option value="1">다음 로스팅 한 번만</option><option value="0">계속 알림</option></select></label>
+  </div><div class="btns"><button id="${pre}Add" class="primary">알림 추가</button></div><div class="small" id="${pre}Msg"></div>`}
+function bindRmForm(pre,beanName,after){
+  const tg=$('#'+pre+'Trig'),vl=$('#'+pre+'ValL'),vt=$('#'+pre+'ValT'),vi=$('#'+pre+'Val');
+  const sync=()=>{const k=tg.value;vl.hidden=!(k==='temp'||k==='time');vt.textContent=k==='temp'?'화면 온도 (℃)':'투입 후 (분:초)';vi.placeholder=k==='temp'?'예: 212':'예: 8:30'};
+  tg.onchange=sync;sync();
+  $('#'+pre+'Add').onclick=()=>{const text=$('#'+pre+'Text').value.trim(),k=tg.value;if(!text){$('#'+pre+'Msg').textContent='알려줄 내용을 적어주세요.';return}
+    let value=null;if(k==='temp'){value=num(vi.value);if(value==null){$('#'+pre+'Msg').textContent='온도를 넣어주세요.';return}}
+    if(k==='time'){const v=String(vi.value).trim();value=/:/.test(v)?toSec(v):num(v)!=null?Math.round(num(v)*60):null;if(value==null){$('#'+pre+'Msg').textContent='시간을 8:30처럼 넣어주세요.';return}}
+    rms.push({id:'m'+Date.now(),bean:$('#'+pre+'Bean').value||beanName||'*',trigger:k,value,text,once:$('#'+pre+'Once').value==='1',on:true,mod:Date.now()});saveRms();$('#'+pre+'Text').value='';vi.value='';$('#'+pre+'Msg').textContent='알림을 추가했어요.';if(after)after()};
+}
+function rmListHtml(list,pre){return list.length?`<ul class="rml">${list.map(r=>`<li><span><b>${esc(rmWhen(r))}</b> ${esc(r.text)}<small>${r.bean==='*'?'모든 생두':esc(r.bean)} · ${r.once?'한 번만':'계속'}${r.on===false?' · 끝남':''}</small></span><button data-rmdel="${esc(r.id)}" aria-label="알림 삭제">삭제</button></li>`).join('')}</ul>`:'<p class="small" style="margin:4px 0">아직 알림이 없어요.</p>'}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-rmdel]');if(!b)return;const id=b.dataset.rmdel;rms=rms.filter(r=>r.id!==id);if(typeof addTomb==='function')addTomb(id);saveRms();renderSetup();if(openId)renderRecs()});
+
 /* ---------- 로스팅 상태 ---------- */
 let R=null,sim=null;
 function newRoast(keep){R={id:'r'+Date.now(),src:R?R.src:null,charged:false,chargeAt:0,startedAt:nowLocal(),samples:[],events:[],heat:R?R.heat:12,cooler:false,ema:null,rorE:null,pre:[],preReady:false,armed:false,A:{},tp:null,minT:null,dry:null,fc:null,sc:null,drop:null,lowSince:null,fcCross:null,pred:null,flash:null,cd:{},lastT:R&&keep?R.lastT:null,lastSave:0,autoCharged:false,cancelUntil:0,...(keep||{})}}
@@ -497,11 +534,12 @@ function heatAdvice(){
 
 function analyze(t){
   const T=R.lastT,r=lastRor(),A=R.A;
-  if(!R.tp){if(!R.minT||T<R.minT.T)R.minT={t,T};if(t>20&&T>=R.minT.T+1.5&&t-R.minT.t>=5){R.tp={t:R.minT.t,T:R.minT.T};R.events.push({t:R.tp.t,type:'tp',T:+R.tp.T.toFixed(1)});say(`TP ${Math.round(R.tp.T)}도, ${mmss(R.tp.t)}`)}}
-  if(R.tp&&!R.dry&&T>=S.yellowT){R.dry={t,T};ev('dry');say('옐로우 진입. 갈변 단계 시작')}
+  if(!R.tp){if(!R.minT||T<R.minT.T)R.minT={t,T};if(t>20&&T>=R.minT.T+1.5&&t-R.minT.t>=5){R.tp={t:R.minT.t,T:R.minT.T};R.events.push({t:R.tp.t,type:'tp',T:+R.tp.T.toFixed(1)});say(`TP ${Math.round(R.tp.T)}도, ${mmss(R.tp.t)}`);fireRm('tp')}}
+  if(R.tp&&!R.dry&&T>=S.yellowT){R.dry={t,T};ev('dry');say('옐로우 진입. 갈변 단계 시작');fireRm('dry')}
+  if(!R.drop){fireRm('temp',t,T);fireRm('time',t,T)}
   if(!R.fc&&!R.drop){
     R.pred=R.tp?predictFC(t):null;if(R.pred&&R.pred.eta>360)R.pred=null;
-    if(R.pred&&R.pred.eta<=S.lead&&!A.fcSoon){A.fcSoon=1;const h=heatAdvice();say(`1차 크랙 약 ${Math.max(10,Math.round(R.pred.eta/10)*10)}초 전. ${R.cooler?'쿨러를 끄고, ':''}${h.txt}`,'warn')}
+    if(R.pred&&R.pred.eta<=S.lead&&!A.fcSoon){A.fcSoon=1;const h=heatAdvice();say(`1차 크랙 약 ${Math.max(10,Math.round(R.pred.eta/10)*10)}초 전. ${R.cooler?'쿨러를 끄고, ':''}${h.txt}`,'warn');fireRm('pre_fc')}
     if(R.pred&&R.pred.eta<=120&&R.pred.eta>15&&r!=null&&!A.bump){const r30=rorAt(t-30);if(r30!=null&&r-r30>=1.5){A.bump=1;say('크랙 직전에 RoR이 오르고 있어요. 다이얼을 11로 내려 보세요','warn')}}
     if(T>=S.fcT&&R.fcCross==null)R.fcCross=t;
     if(R.fcCross!=null&&!A.fcAsk&&t-R.fcCross>=5){A.fcAsk=1;say('1차 크랙 온도를 넘었어요. 팝 소리가 들리면 1차 버튼을 누르세요')}
@@ -531,11 +569,11 @@ function doCharge(auto,tAt,TAt){
   R.events.push({t:0,type:'charge',T:T==null?null:+(+T).toFixed(1)});
   if(sim&&R.src==='sim'){if(!sim.charged)sim.charge();if(R.heat<6)R.heat=12}
   R.events.push({t:0,type:'heat',v:R.heat});
-  say(auto?`투입 감지 (${f1(T)}도). 기록을 시작합니다`:'투입. 기록을 시작합니다');
+  say(auto?`투입 감지 (${f1(T)}도). 기록을 시작합니다`:'투입. 기록을 시작합니다');fireRm('charge');
   wake();updButtons();schedule();
 }
 function cancelCharge(){if(!R.charged||R.drop)return;const keep={preReady:true,armed:true,lastT:R.lastT};const src=R.src;newRoast(keep);R.src=src;LS.del(K.live);say('투입 감지를 취소했어요. 생두를 넣는 순간 투입 버튼을 누르세요');updButtons();schedule()}
-function markFc(auto){if(!R.charged||R.fc||R.drop)return;const t=auto&&R.fcCross!=null?R.fcCross:+(clock()-R.chargeAt).toFixed(1);const T=auto?S.fcT:R.lastT;R.fc={t,T,auto:!!auto};R.events.push({t,type:'fc',T:+(+T).toFixed(1),auto:!!auto});say(auto?'1차 크랙을 온도 기준으로 자동 기록했어요. 다이얼 10으로':`1차 크랙 ${mmss(t)}. 다이얼 10으로 내리세요. 배출은 ${mmss(dropTarget())} 예정`);if(!auto&&Math.abs(T-S.fcT)>4)say(`이번 1차 온도는 ${Math.round(T)}도예요. 기록 탭에서 보정할 수 있어요`);saveLive();updButtons();schedule()}
+function markFc(auto){if(!R.charged||R.fc||R.drop)return;const t=auto&&R.fcCross!=null?R.fcCross:+(clock()-R.chargeAt).toFixed(1);const T=auto?S.fcT:R.lastT;R.fc={t,T,auto:!!auto};R.events.push({t,type:'fc',T:+(+T).toFixed(1),auto:!!auto});say(auto?'1차 크랙을 온도 기준으로 자동 기록했어요. 다이얼 10으로':`1차 크랙 ${mmss(t)}. 다이얼 10으로 내리세요. 배출은 ${mmss(dropTarget())} 예정`);if(!auto&&Math.abs(T-S.fcT)>4)say(`이번 1차 온도는 ${Math.round(T)}도예요. 기록 탭에서 보정할 수 있어요`);fireRm('fc');saveLive();updButtons();schedule()}
 function markSc(){if(!R.fc||R.sc||R.drop)return;R.sc={t:+(clock()-R.chargeAt).toFixed(1),T:R.lastT};ev('sc');say('2차 크랙. 오일이 나오면 화재 위험, 바로 배출하세요','bad');updButtons()}
 function buildRecord(partial){
   const sum=summarize(R.events);
@@ -549,7 +587,7 @@ function doDrop(){
   R.drop={t:dt0,T:dT0};R.events.push({t:dt0,type:'drop',T:+(+dT0).toFixed(1)});
   const rec=buildRecord(false);rec.interrupted=false;
   say(`배출. 총 ${mmss(rec.sum.total)}${rec.sum.dtr!=null?`, DTR ${rec.sum.dtr.toFixed(0)}퍼센트`:''}. 기록을 저장했어요`,'go');
-  upsertRec(rec);LS.del(K.live);
+  fireRm('drop');rmOnDrop();upsertRec(rec);LS.del(K.live);
   if(R.fc&&!R.fc.auto&&R.src!=='sim'){const temps=recs.filter(r=>!r.sim&&!r.approx&&r.sum&&r.sum.fc&&!r.sum.fc.auto&&r.sum.fc.T!=null).slice(0,3).map(r=>+r.sum.fc.T);if(temps.length){const avg=Math.round(temps.reduce((a,b)=>a+b,0)/temps.length*2)/2;if(Math.abs(avg-S.fcT)>=0.5){S.fcT=avg;S.calMod=Date.now();LS.set(K.set,S);fillSet();renderProfile();say(`내 기계 1차 기준을 ${avg}도로 맞췄어요`)}}}
   if(sim)setTimeout(()=>{if(sim)sim.stop()},1500);
   updButtons();schedule();
@@ -573,7 +611,7 @@ function startSim(){
   if(ble.dev&&ble.dev.gatt.connected){say('보카보카가 연결되어 있어서 가짜 로스터를 켤 수 없어요','warn');return}
   if(sim)sim.stop();R.src=null;newRoast();R.src='sim';R.heat=12;sim=makeSim();
   const pre=Math.max(0,(+S.preheatT||200)-30);while(sim.P<pre&&sim.t<3000)sim.step();
-  sim.tick();setPill();updButtons();say(`가짜 로스터 예열 시작. ${S.preheatT}도까지 올린 뒤 알려드려요`);wake();
+  sim.tick();setPill();updButtons();say(`가짜 로스터 예열 시작. ${S.preheatT}도까지 올린 뒤 알려드려요`);fireRm('pre');wake();
 }
 
 /* ---------- 블루투스 (보카보카: Nordic UART, FE EF 패킷) ---------- */
@@ -643,7 +681,7 @@ async function bleConnect(mode,all){
     ble.dev=dev;dl(`기기 선택: ${dev.name||'(이름 없음)'} ${dev.id}`);
     dev.addEventListener('gattserverdisconnected',onDisc);
     await setupGatt();ble.retries=0;
-    if(mode==='temp'){R.src='ble';renderSetup();say(R.charged?'보카보카 다시 연결됨. 기록을 이어갑니다':'보카보카 연결됨. 다이얼 12로 예열을 시작하세요');wake()}
+    if(mode==='temp'){R.src='ble';renderSetup();say(R.charged?'보카보카 다시 연결됨. 기록을 이어갑니다':'보카보카 연결됨. 다이얼 12로 예열을 시작하세요');if(!R.charged)fireRm('pre');wake()}
     setPill();updButtons();
   }catch(e){dl('오류: '+e.message);$('#bleNote').textContent=e.name==='NotFoundError'?'기기 선택이 취소됐어요. 목록에 없으면 기기 탭의 "모든 기기 보기"로 찾아보세요.':'연결 실패: '+e.message}
 }
@@ -915,6 +953,9 @@ function renderSetup(){
   const pre=Math.max(+S.preheatT||200,P.charge);
   $('#su-kv').innerHTML=`<div><b>예열 → 투입</b><span class="num">${pre===P.charge?P.charge+'℃':pre+'→'+P.charge+'℃'}</span></div><div><b>1차 목표</b><span class="num">${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}</span></div><div><b>배출</b><span class="num" style="font-size:17px">1차 후 ${mmss(P.dev[0])}~${mmss(P.dev[1])}</span></div><div><b>배출 목표 온도</b><span class="num">${P.drop}℃</span></div>`;
   $('#su-plan').innerHTML=P.plan.map(x=>`<li>${esc(x)}</li>`).join('')+P.warn.map(x=>`<li class="w">${esc(x)}</li>`).join('');
+  {const act=rmActive();$('#su-rmT').textContent=`🔔 이번 로스팅 알림 ${act.length?act.length+'개':'(없음)'}`;$('#su-rmL').innerHTML=rmListHtml(act);
+   const pre=act.filter(r=>r.trigger==='pre');if(pre.length&&!$('#su-rm').dataset.opened){$('#su-rm').open=true;$('#su-rm').dataset.opened=1}
+   if(!$('#su-rmF').dataset.b||$('#su-rmF').dataset.b!==bean.name){$('#su-rmF').innerHTML=rmFormHtml('sr',bean.name);$('#su-rmF').dataset.b=bean.name;bindRmForm('sr',bean.name,renderSetup)}}
   const con=ble.dev&&ble.dev.gatt&&ble.dev.gatt.connected;$('#su-ble').textContent=con?'연결됨 · 다이얼 12로 예열하세요':'보카보카 연결하고 시작';$('#su-ble').disabled=!!con;
   $('#su-sim').textContent=sim&&sim.on?'가짜 로스터 예열 중':'가짜 로스터로 연습';
 }
@@ -1087,6 +1128,9 @@ function renderRecs(){
   <h3>자동 진단</h3><div class="diag">${dg.map(d=>`<div class="${d[0]}">${esc(d[1])}</div>`).join('')}</div>
   <h3>원두 사진 평가</h3><div id="phBox">${photoHtml(x)}</div>
   <div class="btns"><button id="rPhoto" class="primary">📷 원두 사진${x.photo?' 다시':'으로'} 평가</button></div><input type="file" id="rPhotoFile" accept="image/*" hidden><div class="small" id="phMsg"></div>
+  <h3>다음 로스팅 알림</h3>
+  <p class="small" style="margin:0 0 4px">이번 로스팅에서 배운 걸 적어 두면, 다음에 같은 생두를 볶을 때 그 순간에 음성으로 알려줘요.</p>
+  <div id="recRmL">${rmListHtml(rms.filter(r=>r.bean==='*'||sameBean(r.bean,xb.name)))}</div><div id="recRmF">${rmFormHtml('rr',xb.name)}</div>
   <h3>무게 감소율</h3>
   <div class="form"><label>투입량 (생두, g)<input id="wGreen" type="number" inputmode="decimal" value="${esc(x.bean&&x.bean.batch)}"></label><label>볶은 원두 무게 (g)<input id="wRoast" type="number" inputmode="decimal" step="0.1" value="${esc(x.roastedG??'')}" placeholder="식힌 뒤 저울로"></label></div>
   <div id="wOut" style="margin-top:8px">${(()=>{const l=lossOf(x);if(l==null)return '<p class="small" style="margin:0">식힌 원두를 저울에 달아 무게를 넣으면 감소율이 계산돼요. 필터용 기준: 약배전 11~13%, 중약배전 13~15%, 중배전 15~17%.</p>';const m=lossMsg(x);return `<div class="kv"><div><b>감소율</b><span class="num">${l.toFixed(1)}%</span></div><div><b>감소율로 본 배전도</b><span style="font-size:18px">${lossLevel(l)}</span></div></div><div class="diag" style="margin-top:6px"><div class="${m[0]}">${esc(m[1])}</div></div><p class="small" style="margin:4px 0 0">줄어든 무게 ${(x.bean.batch-x.roastedG).toFixed(1)}g (수분·은피·가스). 보카보카처럼 은피가 드럼에 남는 기계는 실제보다 1%쯤 높게 나올 수 있어요.</p>`})()}</div>
@@ -1094,6 +1138,7 @@ function renderRecs(){
   <div class="btns"><button id="rRef">${S.refId===x.id?'기준 곡선 해제':'기준 곡선으로 고정'}</button>${s.fc&&!s.fc.auto&&!x.approx?`<button id="rCal">1차 ${f1(s.fc.T)}℃로 보정</button>`:''}<button id="rCsv">CSV 저장</button><button id="rCopy">기록 복사</button><button id="rDel" class="danger">삭제</button><button id="rClose">닫기</button></div><div class="small" id="rMsg"></div></div>`;
   requestAnimationFrame(()=>drawChart($('#rcv'),{samples:x.samples,events:x.events,prof:x.prof,fcT:s.fc?s.fc.T:null,tpT:s.tp?s.tp.t:60}));
   const upd=()=>{x.notes={taste:$('#nTaste').value,color:$('#nColor').value,rating:$('#nRate').value};x.mod=Date.now();saveRecs()};['#nTaste','#nColor','#nRate'].forEach(q=>$(q).addEventListener('change',()=>{upd();renderRecs()}));
+  bindRmForm('rr',xb.name,()=>{renderRecs();renderSetup()});
   const wUpd=()=>{const g=$('#wGreen').value,r=$('#wRoast').value;x.bean={...(x.bean||{}),batch:g===''?'':+g};x.roastedG=r===''?null:+r;x.mod=Date.now();saveRecs();renderRecs()};
   $('#wGreen').addEventListener('change',wUpd);$('#wRoast').addEventListener('change',wUpd);
   $('#rRef').onclick=()=>{S.refId=S.refId===x.id?null:x.id;LS.set(K.set,S);renderRecs();renderProfile()};
@@ -1169,9 +1214,9 @@ async function gh(path,opt={},auth=true){
   if(!r.ok){const e=new Error(r.status===401?'토큰이 맞지 않거나 만료됐어요':r.status===404?'동기화 저장 공간을 찾지 못했어요':r.status===403||r.status===429?'GitHub 사용 한도에 걸렸어요. 잠시 뒤 다시 해보세요':'GitHub 오류 '+r.status);e.status=r.status;throw e}
   return r.json();
 }
-function payload(){return {app:'roastnav',v:3,updatedAt:Date.now(),records:recs,beans,deleted:tomb.slice(-500),cal:{fcT:S.fcT,preheatT:S.preheatT,yellowT:S.yellowT,mod:S.calMod||0}}}
+function payload(){return {app:'roastnav',v:3,updatedAt:Date.now(),records:recs,beans,reminders:rms,deleted:tomb.slice(-500),cal:{fcT:S.fcT,preheatT:S.preheatT,yellowT:S.yellowT,mod:S.calMod||0}}}
 async function readGist(id,auth){const g=await gh('/gists/'+id,{},auth);const f=g.files&&g.files[FN];if(!f)return null;let txt=f.content;if(f.truncated&&f.raw_url)txt=await (await fetch(f.raw_url,{cache:'no-store'})).text();return JSON.parse(txt||'{}')}
-const sig=()=>JSON.stringify([recs.map(r=>r.id+':'+(r.mod||0)),beans.map(b=>b.name+':'+(b.mod||0)),S.fcT,S.preheatT]);
+const sig=()=>JSON.stringify([recs.map(r=>r.id+':'+(r.mod||0)),beans.map(b=>b.name+':'+(b.mod||0)),rms.map(r=>r.id+':'+(r.mod||0)),S.fcT,S.preheatT]);
 function mergeIn(d){
   if(!d||typeof d!=='object')return false;const before=sig();
   const dm=new Map();for(const t of [...tomb,...(Array.isArray(d.deleted)?d.deleted:[])])if(t&&t.id)dm.set(t.id,Math.max(dm.get(t.id)||0,t.at||0));
@@ -1182,6 +1227,7 @@ function mergeIn(d){
   const bm=new Map();for(const b of [...beans,...(Array.isArray(d.beans)?d.beans:[])]){if(!b||!b.name)continue;const k=String(b.name).replace(/\s+/g,'').toLowerCase(),c=bm.get(k);if(!c||(b.mod||0)>(c.mod||0))bm.set(k,b)}
   for(const [k,b] of [...bm])if(b.id&&dm.has(b.id)&&(b.mod||0)<=dm.get(b.id))bm.delete(k);
   beans=[...bm.values()];LS.set(K.beans,beans);
+  {const rm=new Map();for(const r of [...rms,...(Array.isArray(d.reminders)?d.reminders:[])]){if(!r||!r.id)continue;const c=rm.get(r.id);if(!c||(r.mod||0)>(c.mod||0))rm.set(r.id,r)}for(const [id,at] of dm){const r=rm.get(id);if(r&&(r.mod||0)<=at)rm.delete(id)}rms=[...rm.values()];LS.set(KR,rms)}
   if(d.cal&&(d.cal.mod||0)>(S.calMod||0)){if(d.cal.fcT)S.fcT=d.cal.fcT;if(d.cal.preheatT)S.preheatT=d.cal.preheatT;if(d.cal.yellowT)S.yellowT=d.cal.yellowT;S.calMod=d.cal.mod;LS.set(K.set,S);fillSet()}
   const changed=before!==sig();if(changed){renderRecs();renderLib();renderProfile()}return changed;
 }
@@ -1258,7 +1304,7 @@ setInterval(()=>{if(R.charged&&!R.drop)schedule();else if(R.charged&&R.autoCharg
 fillBean();fillSet();renderProfile();renderLib();renderRecs();updButtons();setPill();checkLive();setSync();
 if(SY.token||SY.viewId)syncNow(false);
 if(!navigator.bluetooth)bleUnavailable();
-window.__rn={analyzeBeanPhoto,agOfL,parseBeanText,bocaTemp,recCsv,recFromCsv,mergeIn,get R(){return R},get recs(){return recs},get SY(){return SY},get S(){return S}};
+window.__rn={get rms(){return rms},analyzeBeanPhoto,agOfL,parseBeanText,bocaTemp,recCsv,recFromCsv,mergeIn,get R(){return R},get recs(){return recs},get SY(){return SY},get S(){return S}};
 }
 </script>
 </body>
