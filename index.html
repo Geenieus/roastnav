@@ -122,6 +122,15 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
     </div>
     <div class="chips" id="su-chips"><button data-g="150">150g</button><button data-g="175">175g</button><button data-g="200">200g</button></div>
     <div class="kv" id="su-kv" style="margin-top:10px"></div>
+    <details class="rmbox" id="su-ov" style="border-style:solid;border-color:#3a2e25"><summary>✏️ 목표 직접 지정 <span class="small" id="su-ovS" style="font-weight:400"></span></summary>
+      <div class="form" style="margin-top:8px">
+        <label>투입 온도 (℃)<input id="su-ovCharge" type="number" step="1" inputmode="decimal"></label>
+        <label>DTR 목표 (%)<input id="su-ovDtr" type="number" step="0.5" inputmode="decimal"></label>
+        <label>배출 목표 온도 (℃)<input id="su-ovDrop" type="number" step="0.5" inputmode="decimal"></label>
+        <label>&nbsp;<button id="su-ovReset" type="button">모두 자동으로</button></label>
+      </div>
+      <p class="small" style="margin:6px 0 0">비워 두면 생두 정보로 자동 계산해요(흐린 숫자가 자동 값). 넣은 값은 이 생두에 저장돼서 다음에도 그대로 써요. DTR을 직접 정하면 발현 시간 제한(1:15~1:35)도 풀려요.</p>
+    </details>
     <details style="margin-top:8px"><summary>다이얼 계획 · 볶기 전 확인</summary><ul class="tips" id="su-plan"></ul></details>
     <details class="rmbox" id="su-rm"><summary id="su-rmT">🔔 이번 로스팅 알림</summary><div id="su-rmL"></div><div id="su-rmF"></div></details>
     <div class="btns"><button id="su-ble" class="primary">보카보카 연결하고 시작</button><button id="su-sim">가짜 로스터로 연습</button></div>
@@ -372,6 +381,11 @@ function profile(b){
   const lr=lastBeanRoast(b);
   if(lr&&lr.sum&&lr.sum.fc){const ft=lr.sum.fc.t;if(ft>600){charge+=10;notes.unshift(`지난 기록에서 1차가 ${mmss(ft)}로 늦었어요. 투입 온도를 10℃ 올렸어요.`)}else if(ft>585){charge+=5;notes.unshift(`지난 기록에서 1차가 ${mmss(ft)}로 조금 늦었어요. 투입 온도를 5℃ 올렸어요.`)}else if(ft<495){charge-=5;notes.unshift(`지난 기록에서 1차가 ${mmss(ft)}로 빨랐어요. 투입 온도를 5℃ 낮췄어요.`)}}
   charge=Math.min(205,Math.max(170,charge));
+  const auto={charge,dtr,drop:Math.round((+S.fcT+lv.dd)*10)/10},ov={charge:+b.ovCharge>0,dtr:+b.ovDtr>0,drop:+b.ovDrop>0};
+  let dev=lv.dev,drop=auto.drop;
+  if(ov.charge)charge=Math.min(240,Math.max(120,+b.ovCharge));
+  if(ov.dtr){dtr=Math.min(30,Math.max(8,+b.ovDtr));dev=[45,180]}
+  if(ov.drop)drop=+b.ovDrop;
   const pre=Math.max(+S.preheatT||200,charge);
   plan.push(charge<pre?`예열 다이얼 12로 ${pre}℃까지 → 다이얼을 낮춰 ${charge}℃까지 식힌 뒤 투입`:`예열 다이얼 12로 ${charge}℃가 되면 투입`);
   plan.push('투입 후 크랙 1분 전까지 다이얼 12 유지');
@@ -379,7 +393,7 @@ function profile(b){
   plan.push('1차 크랙 시작: 다이얼 10 → 크랙 후 RoR 5~6 목표');
   plan.push('크랙 후 RoR이 3 아래로 떨어지면 다이얼 11~12로 올려 멈춤 막기 (추운 날·야외)');
   plan.push('배출 알림이 오면 쿨러를 켜고 바로 배출');
-  return {dtr,dev:lv.dev,drop:Math.round((+S.fcT+lv.dd)*10)/10,charge,fcWin:[510,570],dcls,notes,warn,plan,levelName:lv.name,natural:b.process==='natural'||b.process==='honey'};
+  return {auto,ov,dtr,dev,drop,charge,fcWin:[510,570],dcls,notes,warn,plan,levelName:lv.name,natural:b.process==='natural'||b.process==='honey'};
 }
 function lastBeanRoast(b){try{return recs.find(r=>!r.sim&&!r.approx&&!r.interrupted&&r.bean&&sameBean(r.bean.name,b.name)&&r.sum&&r.sum.fc)||null}catch(e){return null}}
 let P=profile(bean);
@@ -509,7 +523,7 @@ function onTemp(raw){
 }
 
 function predictFC(t){const r=lastRor();if(r==null||r<=0.5||R.lastT>=S.fcT)return null;const sl=Math.min(0,Math.max(-0.12,rorSlope(90)));let T=R.lastT,rr=r,s=0;while(T<S.fcT&&s<1200){rr=Math.max(rr+sl,0.8);T+=rr/60;s++}return s>=1200?null:{eta:s,at:t+s,ror:rr}}
-function dropTemp(){return R.fc&&R.fc.T!=null?Math.round((+R.fc.T+(LV[bean.level]||LV.lm).dd)*10)/10:P.drop}
+function dropTemp(){if(P.ov&&P.ov.drop)return P.drop;return R.fc&&R.fc.T!=null?Math.round((+R.fc.T+(LV[bean.level]||LV.lm).dd)*10)/10:P.drop}
 function dropTarget(){if(!R.fc)return null;const f=R.fc.t;let d=f*P.dtr/(100-P.dtr);d=Math.min(P.dev[1],Math.max(P.dev[0],d));return f+d}
 function phaseName(){if(!R.charged)return R.armed?'투입 대기':R.preReady?'식히는 중':R.lastT!=null?'예열 중':'대기';return !R.tp?'투입 직후':!R.dry?'건조':!R.fc?'갈변':!R.drop?(R.sc?'2차 진행':'발현'):'완료'}
 function heatAdvice(){
@@ -948,10 +962,13 @@ function renderSetup(){
   const box=$('#setupCard');if(!box)return;box.hidden=!!R.charged;if(R.charged)return;
   const sel=$('#su-bean');if(document.activeElement!==sel){const inLib=beans.some(b=>sameBean(b.name,bean.name));
     sel.innerHTML=(inLib?'':`<option value="" selected>${esc(bean.name||'이름 없는 생두')} (보관함에 없음)</option>`)+beans.map(b=>`<option value="${esc(b.id)}"${sameBean(b.name,bean.name)?' selected':''}>${esc(b.name)}</option>`).join('')+'<option value="__new">+ 새 생두 입력 (생두 탭으로)</option>'}
-  for(const k of ['batch','level','place','amb']){const el=$('#su-'+k);if(el&&document.activeElement!==el)el.value=bean[k]??''}
+  for(const k of ['batch','level','place','amb','ovCharge','ovDtr','ovDrop']){const el=$('#su-'+k);if(el&&document.activeElement!==el)el.value=bean[k]??''}
+  $('#su-ovCharge').placeholder=`자동 ${P.auto.charge}`;$('#su-ovDtr').placeholder=`자동 ${P.auto.dtr}`;$('#su-ovDrop').placeholder=`자동 ${P.auto.drop}`;
+  {const n=['charge','dtr','drop'].filter(k=>P.ov[k]).length;$('#su-ovS').textContent=n?`· ${n}개 직접 지정 중`:'· 자동';if(n&&!$('#su-ov').dataset.o){$('#su-ov').open=true;$('#su-ov').dataset.o=1}}
   $$('#su-chips button').forEach(b=>b.classList.toggle('on',+b.dataset.g===+bean.batch));
   const pre=Math.max(+S.preheatT||200,P.charge);
-  $('#su-kv').innerHTML=`<div><b>예열 → 투입</b><span class="num">${pre===P.charge?P.charge+'℃':pre+'→'+P.charge+'℃'}</span></div><div><b>1차 목표</b><span class="num">${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}</span></div><div><b>배출</b><span class="num" style="font-size:17px">1차 후 ${mmss(P.dev[0])}~${mmss(P.dev[1])}</span></div><div><b>배출 목표 온도</b><span class="num">${P.drop}℃</span></div>`;
+  const tag=k=>P.ov[k]?' <small style="font-size:12px;color:var(--ok)">직접</small>':'';
+  $('#su-kv').innerHTML=`<div><b>예열 → 투입${tag('charge')}</b><span class="num">${pre===P.charge?P.charge+'℃':pre+'→'+P.charge+'℃'}</span></div><div><b>1차 목표</b><span class="num">${mmss(P.fcWin[0])}~${mmss(P.fcWin[1])}</span></div><div><b>DTR 목표${tag('dtr')}</b><span class="num">${P.dtr}%</span></div><div><b>배출 목표 온도${tag('drop')}</b><span class="num">${P.drop}℃</span></div>`;
   $('#su-plan').innerHTML=P.plan.map(x=>`<li>${esc(x)}</li>`).join('')+P.warn.map(x=>`<li class="w">${esc(x)}</li>`).join('');
   {const act=rmActive();$('#su-rmT').textContent=`🔔 이번 로스팅 알림 ${act.length?act.length+'개':'(없음)'}`;$('#su-rmL').innerHTML=rmListHtml(act);
    const pre=act.filter(r=>r.trigger==='pre');if(pre.length&&!$('#su-rm').dataset.opened){$('#su-rm').open=true;$('#su-rm').dataset.opened=1}
@@ -963,6 +980,8 @@ function setBeanField(k,v){bean[k]=v;LS.set(K.bean,bean);fillBean();renderProfil
 $('#su-bean').addEventListener('change',e=>{const v=e.target.value;if(v==='__new'){$$('.tabs button')[1].click();$('#bBeanNew').click();return}const b=beans.find(x=>x.id===v);if(b){bean={...DEF_BEAN,...b};delete bean.id;LS.set(K.bean,bean);fillBean();renderProfile();renderLib()}});
 $('#su-batch').addEventListener('input',e=>{if(e.target.value!=='')setBeanField('batch',+e.target.value)});
 $('#su-amb').addEventListener('input',e=>setBeanField('amb',e.target.value===''?'':+e.target.value));
+for(const k of ['ovCharge','ovDtr','ovDrop'])$('#su-'+k).addEventListener('change',e=>{const v=e.target.value;setBeanField(k,v===''?'':+v)});
+$('#su-ovReset').onclick=()=>{bean.ovCharge='';bean.ovDtr='';bean.ovDrop='';LS.set(K.bean,bean);fillBean();renderProfile()};
 $('#su-level').addEventListener('change',e=>setBeanField('level',e.target.value));
 $('#su-place').addEventListener('change',e=>setBeanField('place',e.target.value));
 $('#su-chips').addEventListener('click',e=>{const b=e.target.closest('[data-g]');if(b)setBeanField('batch',+b.dataset.g)});
