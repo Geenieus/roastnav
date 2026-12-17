@@ -455,13 +455,13 @@ function say(text,lvl='info'){
 /* ---------- 다음 로스팅 알림 ---------- */
 const KR='roastnav.v1.reminders';
 let rms=LS.get(KR,[]);if(!Array.isArray(rms))rms=[];
-const RMT={pre:'로스팅 시작 전',charge:'투입할 때',tp:'TP 때',dry:'옐로우 때',temp:'화면 온도 도달',time:'투입 후 시간',pre_fc:'1차 1분 전',fc:'1차 크랙 때',drop:'배출할 때'};
+const RMT={pre:'로스팅 시작 전',charge:'투입할 때',tp:'TP 때',dry:'옐로우 때',temp:'화면 온도 도달',time:'투입 후 시간',pre_fc90:'1차 1분 30초 전',pre_fc:'1차 1분 전',fc_before:'1차 몇 분 전 (직접)',fc:'1차 크랙 때',drop:'배출할 때'};
 const saveRms=()=>{LS.set(KR,rms);if(typeof syncSoon==='function')syncSoon()};
 const rmActive=()=>rms.filter(r=>r.on!==false&&(r.bean==='*'||sameBean(r.bean,bean.name)));
-const rmWhen=r=>r.trigger==='temp'?`화면 ${r.value}℃`:r.trigger==='time'?`투입 후 ${mmss(r.value)}`:RMT[r.trigger]||r.trigger;
+const rmWhen=r=>r.trigger==='temp'?`화면 ${r.value}℃`:r.trigger==='time'?`투입 후 ${mmss(r.value)}`:r.trigger==='fc_before'?`1차 ${mmss(r.value)} 전`:RMT[r.trigger]||r.trigger;
 function fireRm(trig,t,T){
   if(!R)return;for(const r of rmActive()){if(r.trigger!==trig)continue;const k='rm'+r.id;if(R.A[k])continue;
-    if(trig==='temp'&&!(T!=null&&R.tp&&T>=+r.value))continue;if(trig==='time'&&!(t!=null&&t>=+r.value))continue;
+    if(trig==='temp'&&!(T!=null&&R.tp&&T>=+r.value))continue;if(trig==='time'&&!(t!=null&&t>=+r.value))continue;if(trig==='fc_before'&&!(R.pred&&!R.fc&&R.pred.eta<=+r.value))continue;
     R.A[k]=1;(R.rmFired=R.rmFired||new Set()).add(r.id);say('알림: '+r.text,'warn')}
 }
 function rmOnDrop(){if(!R||!R.rmFired)return;let ch=false;for(const r of rms)if(r.once&&R.rmFired.has(r.id)&&r.on!==false){r.on=false;r.mod=Date.now();ch=true}if(ch)saveRms()}
@@ -474,11 +474,11 @@ function rmFormHtml(pre,beanName){return `<div class="form rmf">
   </div><div class="btns"><button id="${pre}Add" class="primary">알림 추가</button></div><div class="small" id="${pre}Msg"></div>`}
 function bindRmForm(pre,beanName,after){
   const tg=$('#'+pre+'Trig'),vl=$('#'+pre+'ValL'),vt=$('#'+pre+'ValT'),vi=$('#'+pre+'Val');
-  const sync=()=>{const k=tg.value;vl.hidden=!(k==='temp'||k==='time');vt.textContent=k==='temp'?'화면 온도 (℃)':'투입 후 (분:초)';vi.placeholder=k==='temp'?'예: 212':'예: 8:30'};
+  const sync=()=>{const k=tg.value;vl.hidden=!(k==='temp'||k==='time'||k==='fc_before');vt.textContent=k==='temp'?'화면 온도 (℃)':k==='fc_before'?'1차 몇 분 전 (분:초)':'투입 후 (분:초)';vi.placeholder=k==='temp'?'예: 212':k==='fc_before'?'예: 2:00':'예: 8:30'};
   tg.onchange=sync;sync();
   $('#'+pre+'Add').onclick=()=>{const text=$('#'+pre+'Text').value.trim(),k=tg.value;if(!text){$('#'+pre+'Msg').textContent='알려줄 내용을 적어주세요.';return}
     let value=null;if(k==='temp'){value=num(vi.value);if(value==null){$('#'+pre+'Msg').textContent='온도를 넣어주세요.';return}}
-    if(k==='time'){const v=String(vi.value).trim();value=/:/.test(v)?toSec(v):num(v)!=null?Math.round(num(v)*60):null;if(value==null){$('#'+pre+'Msg').textContent='시간을 8:30처럼 넣어주세요.';return}}
+    if(k==='time'||k==='fc_before'){const v=String(vi.value).trim();value=/:/.test(v)?toSec(v):num(v)!=null?Math.round(num(v)*60):null;if(value==null){$('#'+pre+'Msg').textContent='시간을 8:30처럼 넣어주세요.';return}}
     rms.push({id:'m'+Date.now(),bean:$('#'+pre+'Bean').value||beanName||'*',trigger:k,value,text,once:$('#'+pre+'Once').value==='1',on:true,mod:Date.now()});saveRms();$('#'+pre+'Text').value='';vi.value='';$('#'+pre+'Msg').textContent='알림을 추가했어요.';if(after)after()};
 }
 function rmListHtml(list,pre){return list.length?`<ul class="rml">${list.map(r=>`<li><span><b>${esc(rmWhen(r))}</b> ${esc(r.text)}<small>${r.bean==='*'?'모든 생두':esc(r.bean)} · ${r.once?'한 번만':'계속'}${r.on===false?' · 끝남':''}</small></span><button data-rmdel="${esc(r.id)}" aria-label="알림 삭제">삭제</button></li>`).join('')}</ul>`:'<p class="small" style="margin:4px 0">아직 알림이 없어요.</p>'}
@@ -551,6 +551,7 @@ function analyze(t){
   if(!R.tp){if(!R.minT||T<R.minT.T)R.minT={t,T};if(t>20&&T>=R.minT.T+1.5&&t-R.minT.t>=5){R.tp={t:R.minT.t,T:R.minT.T};R.events.push({t:R.tp.t,type:'tp',T:+R.tp.T.toFixed(1)});say(`TP ${Math.round(R.tp.T)}도, ${mmss(R.tp.t)}`);fireRm('tp')}}
   if(R.tp&&!R.dry&&T>=S.yellowT){R.dry={t,T};ev('dry');say('옐로우 진입. 갈변 단계 시작');fireRm('dry')}
   if(!R.drop){fireRm('temp',t,T);fireRm('time',t,T)}
+  if(!R.fc&&!R.drop&&R.pred){if(R.pred.eta<=90)fireRm('pre_fc90');fireRm('fc_before',t,T)}
   if(!R.fc&&!R.drop){
     R.pred=R.tp?predictFC(t):null;if(R.pred&&R.pred.eta>360)R.pred=null;
     if(R.pred&&R.pred.eta<=S.lead&&!A.fcSoon){A.fcSoon=1;const h=heatAdvice();say(`1차 크랙 약 ${Math.max(10,Math.round(R.pred.eta/10)*10)}초 전. ${R.cooler?'쿨러를 끄고, ':''}${h.txt}`,'warn');fireRm('pre_fc')}
