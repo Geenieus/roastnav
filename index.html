@@ -104,6 +104,7 @@ h2{font-size:22px;margin:4px 0 12px}h3{font-size:17px;margin:18px 0 8px}
 .dv-row{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--mute);flex-wrap:wrap}.dv-row b{color:var(--ink);font-size:17px}
 .setup{margin-bottom:12px;border-color:#5a4636}
 [hidden]{display:none!important}
+.ms{grid-column:1/-1;display:grid;gap:6px;font-size:13px;color:var(--mute)}.msi{display:flex;gap:6px;align-items:center}.msi input{width:6.5em}.msi em{font-style:normal;color:var(--ink);margin-right:8px}.ms .chips{margin-top:0}
 .rml{list-style:none;padding:0;margin:6px 0;display:grid;gap:6px}.rml li{display:flex;gap:8px;align-items:center;background:var(--panel2);border-radius:12px;padding:8px 8px 8px 12px}
 .rml span{flex:1;min-width:0}.rml b{color:var(--crema);margin-right:4px}.rml small{display:block;color:var(--mute);font-size:12px}.rml button{min-height:38px;padding:0 10px}
 .rmbox{margin-top:10px;border:1px dashed #8a5a2c;border-radius:14px;padding:10px 12px}.rmbox summary{font-size:15px;color:var(--crema);font-weight:700}
@@ -455,6 +456,7 @@ function say(text,lvl='info'){
 /* ---------- 다음 로스팅 알림 ---------- */
 const KR='roastnav.v1.reminders';
 let rms=LS.get(KR,[]);if(!Array.isArray(rms))rms=[];
+{let fx=false;for(const r of rms)if(r.trigger==='fc_before'&&r.value>=600&&r.value%60===0){r.value=r.value/60;r.mod=Date.now();fx=true}if(fx)LS.set(KR,rms)}
 const RMT={pre:'로스팅 시작 전',charge:'투입할 때',tp:'TP 때',dry:'옐로우 때',temp:'화면 온도 도달',time:'투입 후 시간',pre_fc90:'1차 1분 30초 전',pre_fc:'1차 1분 전',fc_before:'1차 몇 분 전 (직접)',fc:'1차 크랙 때',drop:'배출할 때'};
 const saveRms=()=>{LS.set(KR,rms);if(typeof syncSoon==='function')syncSoon()};
 const rmActive=()=>rms.filter(r=>r.on!==false&&(r.bean==='*'||sameBean(r.bean,bean.name)));
@@ -467,19 +469,23 @@ function fireRm(trig,t,T){
 function rmOnDrop(){if(!R||!R.rmFired)return;let ch=false;for(const r of rms)if(r.once&&R.rmFired.has(r.id)&&r.on!==false){r.on=false;r.mod=Date.now();ch=true}if(ch)saveRms()}
 function rmFormHtml(pre,beanName){return `<div class="form rmf">
   <label>언제<select id="${pre}Trig">${Object.entries(RMT).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label>
-  <label id="${pre}ValL" hidden><span id="${pre}ValT">값</span><input id="${pre}Val" inputmode="decimal" placeholder=""></label>
+  <label id="${pre}ValL" hidden><span>화면 온도 (℃)</span><input id="${pre}Val" type="number" inputmode="decimal" placeholder="예: 212"></label>
+  <div id="${pre}MSL" class="ms" hidden><span id="${pre}MST">시간</span><div class="msi"><input id="${pre}Min" type="number" inputmode="numeric" min="0" placeholder="0" aria-label="분"><em>분</em><input id="${pre}Sec" type="number" inputmode="numeric" min="0" max="59" placeholder="0" aria-label="초"><em>초</em></div><div class="chips" id="${pre}Q"></div></div>
   <label class="full">알려줄 내용<input id="${pre}Text" placeholder="예: 다이얼 10으로 한 번만 내리고 그대로 두기"></label>
   <label>대상<select id="${pre}Bean"><option value="${esc(beanName||'')}">${esc(beanName||'이 생두')}만</option><option value="*">모든 생두</option></select></label>
   <label>반복<select id="${pre}Once"><option value="1">다음 로스팅 한 번만</option><option value="0">계속 알림</option></select></label>
   </div><div class="btns"><button id="${pre}Add" class="primary">알림 추가</button></div><div class="small" id="${pre}Msg"></div>`}
 function bindRmForm(pre,beanName,after){
-  const tg=$('#'+pre+'Trig'),vl=$('#'+pre+'ValL'),vt=$('#'+pre+'ValT'),vi=$('#'+pre+'Val');
-  const sync=()=>{const k=tg.value;vl.hidden=!(k==='temp'||k==='time'||k==='fc_before');vt.textContent=k==='temp'?'화면 온도 (℃)':k==='fc_before'?'1차 몇 분 전 (분:초)':'투입 후 (분:초)';vi.placeholder=k==='temp'?'예: 212':k==='fc_before'?'예: 2:00':'예: 8:30'};
+  const tg=$('#'+pre+'Trig'),vl=$('#'+pre+'ValL'),vi=$('#'+pre+'Val'),ms=$('#'+pre+'MSL'),mi=$('#'+pre+'Min'),si=$('#'+pre+'Sec'),q=$('#'+pre+'Q');
+  const sync=()=>{const k=tg.value;vl.hidden=k!=='temp';ms.hidden=!(k==='time'||k==='fc_before');
+    $('#'+pre+'MST').textContent=k==='fc_before'?'1차 크랙 몇 분 몇 초 전':'투입 후 몇 분 몇 초';
+    const qs=k==='fc_before'?[30,60,90,120]:[420,480,510,540];q.innerHTML=qs.map(v=>`<button type="button" data-v="${v}">${v<60?v+'초':Math.floor(v/60)+'분'+(v%60?v%60+'초':'')}</button>`).join('')};
+  q.onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;const v=+b.dataset.v;mi.value=Math.floor(v/60);si.value=v%60};
   tg.onchange=sync;sync();
   $('#'+pre+'Add').onclick=()=>{const text=$('#'+pre+'Text').value.trim(),k=tg.value;if(!text){$('#'+pre+'Msg').textContent='알려줄 내용을 적어주세요.';return}
     let value=null;if(k==='temp'){value=num(vi.value);if(value==null){$('#'+pre+'Msg').textContent='온도를 넣어주세요.';return}}
-    if(k==='time'||k==='fc_before'){const v=String(vi.value).trim();value=/:/.test(v)?toSec(v):num(v)!=null?Math.round(num(v)*60):null;if(value==null){$('#'+pre+'Msg').textContent='시간을 8:30처럼 넣어주세요.';return}}
-    rms.push({id:'m'+Date.now(),bean:$('#'+pre+'Bean').value||beanName||'*',trigger:k,value,text,once:$('#'+pre+'Once').value==='1',on:true,mod:Date.now()});saveRms();$('#'+pre+'Text').value='';vi.value='';$('#'+pre+'Msg').textContent='알림을 추가했어요.';if(after)after()};
+    if(k==='time'||k==='fc_before'){const m=num(mi.value)||0,sc=num(si.value)||0;value=Math.round(m*60+sc);if(!(value>0)){$('#'+pre+'Msg').textContent='분이나 초를 넣어주세요.';return}if(sc>=60){$('#'+pre+'Msg').textContent='초는 0~59로 넣어주세요.';return}}
+    rms.push({id:'m'+Date.now(),bean:$('#'+pre+'Bean').value||beanName||'*',trigger:k,value,text,once:$('#'+pre+'Once').value==='1',on:true,mod:Date.now()});saveRms();$('#'+pre+'Text').value='';vi.value='';mi.value='';si.value='';$('#'+pre+'Msg').textContent='알림을 추가했어요.';if(after)after()};
 }
 function rmListHtml(list,pre){return list.length?`<ul class="rml">${list.map(r=>`<li><span><b>${esc(rmWhen(r))}</b> ${esc(r.text)}<small>${r.bean==='*'?'모든 생두':esc(r.bean)} · ${r.once?'한 번만':'계속'}${r.on===false?' · 끝남':''}</small></span><button data-rmdel="${esc(r.id)}" aria-label="알림 삭제">삭제</button></li>`).join('')}</ul>`:'<p class="small" style="margin:4px 0">아직 알림이 없어요.</p>'}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-rmdel]');if(!b)return;const id=b.dataset.rmdel;rms=rms.filter(r=>r.id!==id);if(typeof addTomb==='function')addTomb(id);saveRms();renderSetup();if(openId)renderRecs()});
